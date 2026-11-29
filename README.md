@@ -1,0 +1,1 @@
+# freedom-ai-trader-app
