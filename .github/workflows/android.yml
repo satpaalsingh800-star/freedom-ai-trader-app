@@ -3,34 +3,41 @@ name: Build Freedom AI Trader APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Node 20
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
+          cache: npm
 
       - name: Install dependencies
         run: npm install
 
-      - name: Install Expo tools
-        run: npm install -g eas-cli
+      - name: Check Expo dependencies
+        run: npx expo install --check
 
-      - name: Build Android APK
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --non-interactive
+
+      - name: Build release APK
+        working-directory: android
         run: |
-          npx expo install --check
-          npx expo prebuild --platform android
-          cd android
           chmod +x gradlew
+          ./gradlew --version
           ./gradlew assembleRelease
 
       - name: Upload APK
@@ -38,3 +45,4 @@ jobs:
         with:
           name: Freedom-AI-Trader-APK
           path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
