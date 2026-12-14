@@ -1,61 +1,37 @@
 
-const BASE_URL = 'https://suncrypto.in';
-
-export async function getAllPairs() {
-  try {
-    const response = await fetch(`${BASE_URL}/public/pairs`);
-
-    if (!response.ok) {
-      throw new Error(`Pairs API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-
-    return Array.isArray(data) ? data : [];
-  } catch (error) {
-    console.log('Pairs error:', error.message);
-    return [];
-  }
-}
-
-export async function getAllTickers() {
-  try {
-    const response = await fetch(`${BASE_URL}/public/tickers`);
-
-    if (!response.ok) {
-      throw new Error(`Ticker API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-
-    return Array.isArray(data) ? data : [];
-  } catch (error) {
-    console.log('Ticker error:', error.message);
-    return [];
-  }
-}
+const BINANCE_SPOT = 'https://api.binance.com';
 
 export async function getMarketData() {
-  const tickers = await getAllTickers();
+  const [infoResponse, tickerResponse] = await Promise.all([
+    fetch(`${BINANCE_SPOT}/api/v3/exchangeInfo`),
+    fetch(`${BINANCE_SPOT}/api/v3/ticker/24hr`)
+  ]);
+
+  if (!infoResponse.ok || !tickerResponse.ok) {
+    throw new Error('Binance market API unavailable');
+  }
+
+  const info = await infoResponse.json();
+  const tickers = await tickerResponse.json();
+
+  const tradable = new Set(
+    info.symbols
+      .filter(s => s.status === 'TRADING' && s.quoteAsset === 'USDT' && s.isSpotTradingAllowed)
+      .map(s => s.symbol)
+  );
 
   return tickers
-    .map((coin) => ({
-      symbol: coin.ticker_id,
-      name: coin.base_currency,
-      price: Number(coin.last_price),
-      change: Number(coin.priceChangePercent),
-      volume: Number(coin.target_volume),
-      high: Number(coin.high),
-      low: Number(coin.low),
-      bid: Number(coin.bid),
-      ask: Number(coin.ask),
+    .filter(t => tradable.has(t.symbol))
+    .map(t => ({
+      symbol: t.symbol,
+      name: t.symbol.replace('USDT', ''),
+      price: Number(t.lastPrice),
+      change: Number(t.priceChangePercent),
+      volume: Number(t.quoteVolume),
+      high: Number(t.highPrice),
+      low: Number(t.lowPrice),
+      source: 'BINANCE SPOT'
     }))
-    .filter((coin) => Number.isFinite(coin.price) && coin.price > 0)
+    .filter(c => Number.isFinite(c.price) && c.price > 0)
     .sort((a, b) => b.volume - a.volume);
 }
-
-export async function getTop10Coins() {
-  const coins = await getMarketData();
-  return coins.slice(0, 10);
-}
-  
