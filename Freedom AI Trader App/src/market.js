@@ -16,7 +16,7 @@ export async function getMarketData() {
 
   const tradable = new Set(
     info.symbols
-      .filter(s => s.status === 'TRADING' && s.quoteAsset === 'INR' && s.isSpotTradingAllowed)
+      .filter(s => s.status === 'TRADING' && s.quoteAsset === 'USDT' && s.isSpotTradingAllowed)
       .map(s => s.symbol)
   );
 
