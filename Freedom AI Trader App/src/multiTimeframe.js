@@ -3,20 +3,28 @@ import { analyzeCandles } from './indicators';
 import { TIMEFRAMES } from './candles';
 
 function getTrend(result) {
-  if (!result || result.signal === 'WAIT') return 'INSUFFICIENT DATA';
+  if (!result || result.signal === 'WAIT') {
+    return 'INSUFFICIENT DATA';
+  }
 
-  if (result.ema7 > result.ema30 && result.price > result.ema200) {
+  if (
+    result.ema7 > result.ema30 &&
+    result.price > result.ema200
+  ) {
     return 'BULLISH';
   }
 
-  if (result.ema7 < result.ema30 && result.price < result.ema200) {
+  if (
+    result.ema7 < result.ema30 &&
+    result.price < result.ema200
+  ) {
     return 'BEARISH';
   }
 
   return 'SIDEWAYS';
 }
 
-export function analyzeMultipleTimeframes(candleData, market = 'SPOT') {
+export function analyzeMultipleTimeframes(candleData) {
   const results = {};
   const trends = {};
 
@@ -30,7 +38,7 @@ export function analyzeMultipleTimeframes(candleData, market = 'SPOT') {
         missingTimeframes: [timeframe],
         results,
         trends,
-        market
+        market: 'SPOT'
       };
     }
 
@@ -43,6 +51,7 @@ export function analyzeMultipleTimeframes(candleData, market = 'SPOT') {
     trends['5m'] === 'BULLISH';
 
   const mediumBullish = trends['15m'] === 'BULLISH';
+
   const higherBearish =
     trends['1h'] === 'BEARISH' &&
     trends['4h'] === 'BEARISH';
@@ -70,7 +79,7 @@ export function analyzeMultipleTimeframes(candleData, market = 'SPOT') {
   return {
     signal,
     message,
-    market,
+    market: 'SPOT',
     predictionHorizon: '15–30 minutes',
     trends,
     results,
@@ -81,9 +90,7 @@ export function analyzeMultipleTimeframes(candleData, market = 'SPOT') {
     target2: latest.target2,
     score: latest.score,
     reasons: latest.reasons || [],
-    riskWarning: market === 'FUTURES'
-      ? 'Futures are high risk. Check leverage, liquidation price and funding before trading.'
-      : 'Spot market analysis. No automatic order execution.',
+    riskWarning: 'Spot market analysis only. No automatic order execution.',
     timeframes: TIMEFRAMES
   };
 }
