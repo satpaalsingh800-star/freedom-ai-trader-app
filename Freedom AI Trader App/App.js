@@ -1,24 +1,186 @@
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  SafeAreaView, ScrollView, View, Text, TextInput,
-  StyleSheet, StatusBar, Pressable, ActivityIndicator
+  ActivityIndicator,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View
 } from 'react-native';
 
 import { getMarketData } from './src/market';
 import { getAllTimeframeCandles } from './src/candles';
 import { analyzeMultipleTimeframes } from './src/multiTimeframe';
 
+const COLORS = {
+  bg: '#080808',
+  panel: '#151515',
+  panel2: '#202020',
+  gold: '#D6AD55',
+  text: '#FFFFFF',
+  muted: '#A5A5A5',
+  green: '#28C76F',
+  red: '#EA5455',
+  yellow: '#F5C542',
+  border: '#333333'
+};
+
+const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h'];
+
+function money(value) {
+  if (!Number.isFinite(Number(value))) return '--';
+  return Number(value).toLocaleString('en-IN', {
+    maximumFractionDigits: 8
+  });
+}
+
+function getTrend(result) {
+  if (!result || result.signal === 'WAIT') return 'INSUFFICIENT DATA';
+
+  if (result.ema7 > result.ema30 && result.price > result.ema200) {
+    return 'BULLISH';
+  }
+
+  if (result.ema7 < result.ema30 && result.price < result.ema200) {
+    return 'BEARISH';
+  }
+
+  return 'SIDEWAYS';
+}
+
+function classifySignal(result) {
+  if (!result) return 'WAIT';
+
+  const trends = result.trends || {};
+  const one = result.results?.['1m'];
+  const five = result.results?.['5m'];
+  const fifteen = result.results?.['15m'];
+
+  const higherBearish =
+    trends['1h'] === 'BEARISH' &&
+    trends['4h'] === 'BEARISH';
+
+  const shortBearish =
+    trends['1m'] === 'BEARISH' &&
+    trends['5m'] === 'BEARISH';
+
+  if (higherBearish || shortBearish || result.signal === 'SELL / EXIT WATCH') {
+    return 'SELL / EXIT';
+  }
+
+  const alignedBullish =
+    trends['1m'] === 'BULLISH' &&
+    trends['5m'] === 'BULLISH' &&
+    trends['15m'] === 'BULLISH' &&
+    trends['1h'] !== 'BEARISH';
+
+  const score = Number(result.score || 0);
+
+  if (alignedBullish && score >= 75) return 'STRONG BUY';
+  if (
+    result.signal === 'EARLY BUY WATCH' ||
+    (one?.signal === 'BUY' && five?.signal === 'BUY')
+  ) {
+    return 'BUY WATCH';
+  }
+
+  return 'WAIT';
+}
+
+function signalColor(signal) {
+  if (signal === 'STRONG BUY' || signal === 'BUY WATCH') return COLORS.green;
+  if (signal === 'SELL / EXIT') return COLORS.red;
+  return COLORS.yellow;
+}
+
+function Section({ title, children }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+function InfoRow({ label, value, color }) {
+  return (
+    <View style={styles.infoRow}>
+      <Text style={styles.muted}>{label}</Text>
+      <Text style={[styles.infoValue, color ? { color } : null]}>
+        {String(value ?? '--')}
+      </Text>
+    </View>
+  );
+}
+
+function CoinRow({ coin, onPress, active, signal }) {
+  return (
+    <TouchableOpacity
+      style={[styles.coinRow, active ? styles.selectedCoin : null]}
+      onPress={onPress}
+    >
+      <View style={{ flex: 1 }}>
+        <Text style={styles.coinName}>{coin.symbol}</Text>
+        <Text style={styles.smallText}>
+          Volume: {money(coin.volume)}
+        </Text>
+      </View>
+
+      <View style={{ alignItems: 'flex-end' }}>
+        <Text style={styles.coinPrice}>{money(coin.price)}</Text>
+        <Text
+          style={{
+            color: signal ? signalColor(signal) : (
+              coin.change >= 0 ? COLORS.green : COLORS.red
+            ),
+            fontWeight: 'bold'
+          }}
+        >
+          {signal || `${coin.change >= 0 ? '+' : ''}${money(coin.change)}%`}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 export default function App() {
   const [coins, setCoins] = useState([]);
-  const [visibleCoins, setVisibleCoins] = useState([]);
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [analysisLoading, setAnalysisLoading] = useState(false);
-  const [market, setMarket] = useState('SPOT');
-  const [analysis, setAnalysis] = useState(null);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
+  const [analysis, setAnalysis] = useState(null);
+  const [scanResults, setScanResults] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [scanProgress, setScanProgress] = useState({
+    done: 0,
+    total: 0,
+    failed: 0
+  });
+  const [activeTab, setActiveTab] = useState('SCANNER');
+
+  const visibleCoins = useMemo(() => {
+    const query = search.trim().toUpperCase();
+    if (!query) return coins;
+    return coins.filter(
+      coin =>
+        coin.symbol?.toUpperCase().includes(query) ||
+        coin.name?.toUpperCase().includes(query)
+    );
+  }, [coins, search]);
+
+  const buySignals = scanResults.filter(
+    item => item.signal === 'STRONG BUY' || item.signal === 'BUY WATCH'
+  );
+
+  const sellSignals = scanResults.filter(
+    item => item.signal === 'SELL / EXIT'
+  );
 
   async function refreshMarket() {
     setLoading(true);
@@ -27,62 +189,169 @@ export default function App() {
     try {
       const data = await getMarketData();
 
-      if (!data.length) throw new Error('Market data nahi mila.');
-
       setCoins(data);
-      setVisibleCoins(data);
-
-      setSelected(previous =>
-        previous ? data.find(c => c.symbol === previous.symbol) || data[0] : data[0]
-      );
+      setSelected(current => {
+        if (current && data.some(item => item.symbol === current.symbol)) {
+          return data.find(item => item.symbol === current.symbol);
+        }
+        return data[0] || null;
+      });
 
       setAnalysis(null);
+      setScanResults([]);
+      setScanProgress({ done: 0, total: 0, failed: 0 });
     } catch (e) {
-      setError(e.message);
+      setError(e.message || 'Market data load nahi hua.');
     } finally {
       setLoading(false);
     }
   }
 
-  function searchCoins(value) {
-    setSearch(value);
-    const term = value.toLowerCase();
-
-    setVisibleCoins(
-      coins.filter(c =>
-        c.symbol.toLowerCase().includes(term) ||
-        c.name.toLowerCase().includes(term)
-      )
-    );
-  }
-
-  function scanMarket() {
-    const sorted = [...coins].sort(
-      (a, b) => (b.change || 0) - (a.change || 0)
-    );
-
-    setVisibleCoins(sorted);
-    setSearch('');
-  }
-
-  async function runAnalysis() {
-    if (!selected) {
+  async function runSelectedAnalysis(coin = selected) {
+    if (!coin) {
       setError('Pehle coin select karo.');
       return;
     }
 
     setAnalysisLoading(true);
     setError('');
-    setAnalysis(null);
 
     try {
-      const candles = await getAllTimeframeCandles(selected.symbol, market);
-      const result = analyzeMultipleTimeframes(candles, market);
-      setAnalysis(result);
+      const candleData = await getAllTimeframeCandles(coin.symbol, 'SPOT');
+      const result = analyzeMultipleTimeframes(candleData, 'SPOT');
+      const signal = classifySignal(result);
+
+      const completeResult = {
+        ...result,
+        signalLabel: signal,
+        symbol: coin.symbol,
+        currentPrice: coin.price
+      };
+
+      setAnalysis(completeResult);
+
+      setHistory(previous => [
+        {
+          id: `${Date.now()}-${coin.symbol}`,
+          symbol: coin.symbol,
+          signal,
+          price: coin.price,
+          score: result.score,
+          time: new Date().toLocaleString()
+        },
+        ...previous
+      ].slice(0, 100));
     } catch (e) {
-      setError(e.message || 'Analysis failed');
+      setError(`${coin.symbol}: ${e.message || 'Analysis failed'}`);
+      setAnalysis(null);
     } finally {
       setAnalysisLoading(false);
+    }
+  }
+
+  async function scanMarket() {
+    if (!coins.length || scanning) return;
+
+    setScanning(true);
+    setError('');
+    setScanResults([]);
+
+    const total = coins.length;
+    let cursor = 0;
+    let done = 0;
+    let failed = 0;
+
+    setScanProgress({ done: 0, total, failed: 0 });
+
+    async function worker() {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+
+        if (index >= total) return;
+
+        const coin = coins[index];
+
+        try {
+          const candleData = await getAllTimeframeCandles(
+            coin.symbol,
+            'SPOT'
+          );
+
+          const result = analyzeMultipleTimeframes(candleData, 'SPOT');
+          const signal = classifySignal(result);
+
+          const item = {
+            symbol: coin.symbol,
+            price: coin.price,
+            change: coin.change,
+            volume: coin.volume,
+            signal,
+            score: Number(result.score || 0),
+            entry: result.entry,
+            stopLoss: result.stopLoss,
+            target1: result.target1,
+            target2: result.target2,
+            trends: result.trends,
+            reasons: result.reasons || [],
+            result
+          };
+
+          setScanResults(previous => {
+            const updated = [
+              ...previous.filter(row => row.symbol !== item.symbol),
+              item
+            ];
+
+            return updated.sort((a, b) => {
+              const priority = {
+                'STRONG BUY': 4,
+                'BUY WATCH': 3,
+                'SELL / EXIT': 2,
+                WAIT: 1
+              };
+
+              return (
+                (priority[b.signal] || 0) - (priority[a.signal] || 0) ||
+                b.score - a.score
+              );
+            });
+          });
+
+          if (signal !== 'WAIT') {
+            setHistory(previous => [
+              {
+                id: `${Date.now()}-${coin.symbol}`,
+                symbol: coin.symbol,
+                signal,
+                price: coin.price,
+                score: result.score,
+                time: new Date().toLocaleString()
+              },
+              ...previous
+            ].slice(0, 100));
+          }
+        } catch (e) {
+          failed += 1;
+        } finally {
+          done += 1;
+          setScanProgress({ done, total, failed });
+        }
+      }
+    }
+
+    try {
+      await Promise.all([
+        worker(),
+        worker(),
+        worker()
+      ]);
+
+      if (done === 0 || failed === total) {
+        setError('Candle data nahi mil paya. Network ya API baad mein retry karo.');
+      }
+    } finally {
+      setScanning(false);
     }
   }
 
@@ -90,244 +359,504 @@ export default function App() {
     refreshMarket();
   }, []);
 
-  const price = value =>
-    Number(value || 0).toLocaleString('en-IN', {
-      maximumFractionDigits: 8
-    });
-
-  const signalColor = signal =>
-    signal?.includes('BUY') ? '#27D17F' :
-    signal?.includes('SELL') ? '#FF5555' : '#D6AD45';
+  const currentSignal = analysis?.signalLabel || 'WAIT';
+  const currentColor = signalColor(currentSignal);
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#090909" />
+    <View style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bg} />
 
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.brand}>FREEDOM</Text>
-        <Text style={styles.title}>AI TRADER</Text>
-        <Text style={styles.subtitle}>MULTI-TIMEFRAME MARKET INTELLIGENCE</Text>
-
-        <View style={styles.card}>
-          <Text style={styles.heading}>MARKET CONTROL</Text>
-          <Text style={styles.info}>Available USDT pairs: {coins.length}</Text>
-
-          <Pressable style={styles.button} onPress={refreshMarket}>
-            <Text style={styles.buttonText}>REFRESH MARKET</Text>
-          </Pressable>
-
-          <Pressable style={styles.button} onPress={scanMarket}>
-            <Text style={styles.buttonText}>SCAN MARKET</Text>
-          </Pressable>
-
-          {loading && <ActivityIndicator color="#D6AD45" />}
-
-          {!!error && <Text style={styles.error}>{error}</Text>}
+        <View style={styles.header}>
+          <Text style={styles.brand}>FREEDOM AI TRADER</Text>
+          <Text style={styles.subtitle}>SPOT MARKET • AI ANALYSIS</Text>
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.heading}>TRADING MODE</Text>
+        <View style={styles.marketStatus}>
+          <View>
+            <Text style={styles.muted}>Available USDT Spot Pairs</Text>
+            <Text style={styles.bigNumber}>{coins.length}</Text>
+          </View>
 
-          <View style={styles.row}>
-            {['SPOT', 'FUTURES'].map(item => (
-              <Pressable
-                key={item}
+          <TouchableOpacity
+            style={styles.outlineButton}
+            onPress={refreshMarket}
+            disabled={loading || scanning}
+          >
+            <Text style={styles.buttonText}>
+              {loading ? 'LOADING...' : 'REFRESH MARKET'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {error ? (
+          <Text style={styles.errorText}>{error}</Text>
+        ) : null}
+
+        <View style={styles.tabRow}>
+          {['SCANNER', 'BUY', 'SELL', 'HISTORY'].map(tab => (
+            <TouchableOpacity
+              key={tab}
+              onPress={() => setActiveTab(tab)}
+              style={[
+                styles.tab,
+                activeTab === tab ? styles.activeTab : null
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === tab ? { color: COLORS.gold } : null
+                ]}
+              >
+                {tab}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {activeTab === 'SCANNER' ? (
+          <>
+            <Section title="MARKET SCANNER">
+              <Text style={styles.smallText}>
+                All loaded Spot pairs will be checked using five timeframes.
+              </Text>
+
+              <TouchableOpacity
+                style={styles.primaryButton}
+                onPress={scanMarket}
+                disabled={scanning || loading || coins.length === 0}
+              >
+                <Text style={styles.primaryButtonText}>
+                  {scanning ? 'SCANNING MARKET...' : 'START FULL MARKET SCAN'}
+                </Text>
+              </TouchableOpacity>
+
+              {scanning ? (
+                <View style={styles.progressBox}>
+                  <ActivityIndicator color={COLORS.gold} />
+                  <Text style={styles.progressText}>
+                    Scanned {scanProgress.done} / {scanProgress.total}
+                  </Text>
+                  <Text style={styles.smallText}>
+                    Failed: {scanProgress.failed}
+                  </Text>
+                </View>
+              ) : null}
+
+              <InfoRow label="BUY signals" value={buySignals.length} color={COLORS.green} />
+              <InfoRow label="SELL signals" value={sellSignals.length} color={COLORS.red} />
+              <InfoRow label="Coins checked" value={scanProgress.done} />
+            </Section>
+
+            <Section title="SELECTED COIN ANALYSIS">
+              {selected ? (
+                <>
+                  <Text style={styles.selectedSymbol}>{selected.symbol}</Text>
+                  <Text style={styles.bigPrice}>{money(selected.price)}</Text>
+
+                  <TouchableOpacity
+                    style={styles.primaryButton}
+                    onPress={() => runSelectedAnalysis(selected)}
+                    disabled={analysisLoading || scanning}
+                  >
+                    <Text style={styles.primaryButtonText}>
+                      {analysisLoading ? 'ANALYZING...' : 'ANALYZE SELECTED COIN'}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <Text style={styles.muted}>Market list load ho rahi hai.</Text>
+              )}
+            </Section>
+
+            {analysis ? (
+              <Section title="AI SIGNAL RESULT">
+                <Text style={[styles.signalTitle, { color: currentColor }]}>
+                  {currentSignal}
+                </Text>
+                <Text style={styles.bodyText}>{analysis.message}</Text>
+                <InfoRow label="Coin" value={analysis.symbol} />
+                <InfoRow label="Market" value="SPOT" />
+                <InfoRow label="Prediction horizon" value="15–30 minutes" />
+                <InfoRow label="Signal score" value={analysis.score ?? '--'} />
+                <InfoRow label="Current price" value={money(analysis.currentPrice)} />
+                <InfoRow label="Entry" value={money(analysis.entry)} />
+                <InfoRow label="Stop Loss" value={money(analysis.stopLoss)} color={COLORS.red} />
+                <InfoRow label="Target 1" value={money(analysis.target1)} color={COLORS.green} />
+                <InfoRow label="Target 2" value={money(analysis.target2)} color={COLORS.green} />
+                <Text style={styles.warningText}>
+                  {analysis.riskWarning || 'Signals are estimates, not guaranteed predictions.'}
+                </Text>
+              </Section>
+            ) : null}
+
+            <Section title="MULTI-TIMEFRAME ANALYSIS">
+              {analysis?.trends ? (
+                TIMEFRAMES.map(timeframe => (
+                  <InfoRow
+                    key={timeframe}
+                    label={`${timeframe} trend`}
+                    value={analysis.trends[timeframe] || '--'}
+                    color={
+                      analysis.trends[timeframe] === 'BULLISH'
+                        ? COLORS.green
+                        : analysis.trends[timeframe] === 'BEARISH'
+                          ? COLORS.red
+                          : COLORS.yellow
+                    }
+                  />
+                ))
+              ) : (
+                <Text style={styles.muted}>
+                  Selected coin ko analyze karne ke baad timeframe trends yahan dikhenge.
+                </Text>
+              )}
+            </Section>
+
+            <Section title="ENTRY & EXIT PLAN">
+              {analysis ? (
+                <>
+                  <InfoRow label="Entry price" value={money(analysis.entry)} />
+                  <InfoRow label="Stop loss" value={money(analysis.stopLoss)} color={COLORS.red} />
+                  <InfoRow label="Target 1" value={money(analysis.target1)} color={COLORS.green} />
+                  <InfoRow label="Target 2" value={money(analysis.target2)} color={COLORS.green} />
+                  <Text style={styles.smallText}>
+                    Entry aur targets indicator output par based hain. Order automatically place nahi hota.
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.muted}>Analysis ke baad entry aur exit plan dikhega.</Text>
+              )}
+            </Section>
+          </>
+        ) : null}
+
+        {activeTab === 'BUY' ? (
+          <Section title="BUY SIGNALS">
+            {buySignals.length ? buySignals.map(item => (
+              <CoinRow
+                key={item.symbol}
+                coin={item}
+                signal={item.signal}
+                active={selected?.symbol === item.symbol}
                 onPress={() => {
-                  setMarket(item);
-                  setAnalysis(null);
+                  const coin = coins.find(row => row.symbol === item.symbol);
+                  if (coin) {
+                    setSelected(coin);
+                    setActiveTab('SCANNER');
+                    runSelectedAnalysis(coin);
+                  }
                 }}
-                style={[styles.modeButton, market === item && styles.activeMode]}
-              >
-                <Text style={styles.buttonText}>{item}</Text>
-              </Pressable>
-            ))}
-          </View>
+              />
+            )) : (
+              <Text style={styles.muted}>Abhi koi confirmed BUY watch signal nahi mila.</Text>
+            )}
+          </Section>
+        ) : null}
 
-          <Text style={styles.note}>
-            Futures analysis uses Binance USD-M perpetual market candles.
-          </Text>
-        </View>
+        {activeTab === 'SELL' ? (
+          <Section title="SELL / EXIT SIGNALS">
+            {sellSignals.length ? sellSignals.map(item => (
+              <CoinRow
+                key={item.symbol}
+                coin={item}
+                signal={item.signal}
+                active={selected?.symbol === item.symbol}
+                onPress={() => {
+                  const coin = coins.find(row => row.symbol === item.symbol);
+                  if (coin) {
+                    setSelected(coin);
+                    setActiveTab('SCANNER');
+                    runSelectedAnalysis(coin);
+                  }
+                }}
+              />
+            )) : (
+              <Text style={styles.muted}>Abhi koi SELL / EXIT signal nahi mila.</Text>
+            )}
+          </Section>
+        ) : null}
 
-        <View style={styles.card}>
-          <Text style={styles.heading}>SELECTED COIN</Text>
+        {activeTab === 'HISTORY' ? (
+          <Section title="SIGNAL HISTORY">
+            {history.length ? history.map(item => (
+              <View key={item.id} style={styles.historyRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.coinName}>{item.symbol}</Text>
+                  <Text style={styles.smallText}>{item.time}</Text>
+                </View>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={{ color: signalColor(item.signal), fontWeight: 'bold' }}>
+                    {item.signal}
+                  </Text>
+                  <Text style={styles.smallText}>Price: {money(item.price)}</Text>
+                </View>
+              </View>
+            )) : (
+              <Text style={styles.muted}>Abhi signal history empty hai. Scan ya analysis chalao.</Text>
+            )}
+          </Section>
+        ) : null}
 
-          {selected ? (
-            <>
-              <Text style={styles.selectedName}>{selected.name}</Text>
-              <Text style={styles.price}>${price(selected.price)} USDT</Text>
-              <Text style={[
-                styles.change,
-                { color: selected.change >= 0 ? '#27D17F' : '#FF5555' }
-              ]}>
-                24h Change: {Number(selected.change).toFixed(2)}%
-              </Text>
-              <Text style={styles.note}>{selected.symbol}</Text>
-
-              <Pressable
-                style={styles.button}
-                onPress={runAnalysis}
-                disabled={analysisLoading}
-              >
-                <Text style={styles.buttonText}>ANALYZE SELECTED COIN</Text>
-              </Pressable>
-            </>
-          ) : (
-            <Text style={styles.info}>Select a coin below.</Text>
-          )}
-
-          {analysisLoading && (
-            <ActivityIndicator color="#D6AD45" size="large" />
-          )}
-        </View>
-
-        {analysis && (
-          <View style={styles.card}>
-            <Text style={styles.heading}>AI SIGNAL RESULT</Text>
-
-            <Text style={[styles.signal, { color: signalColor(analysis.signal) }]}>
-              {analysis.signal}
-            </Text>
-
-            <Text style={styles.info}>{analysis.message}</Text>
-            <Text style={styles.note}>
-              Market: {analysis.market} | Horizon: {analysis.predictionHorizon}
-            </Text>
-
-            <Text style={styles.info}>Score: {analysis.score ?? 'N/A'}</Text>
-
-            <Text style={styles.info}>Entry: {price(analysis.entry)}</Text>
-            <Text style={styles.info}>Stop Loss: {price(analysis.stopLoss)}</Text>
-            <Text style={styles.info}>Target 1: {price(analysis.target1)}</Text>
-            <Text style={styles.info}>Target 2: {price(analysis.target2)}</Text>
-
-            <Text style={styles.heading}>TIMEFRAME TRENDS</Text>
-
-            {Object.entries(analysis.trends || {}).map(([tf, trend]) => (
-              <Text key={tf} style={styles.info}>
-                {tf}: {trend}
-              </Text>
-            ))}
-
-            <Text style={styles.heading}>ANALYSIS REASONS</Text>
-
-            {(analysis.reasons || []).map((reason, index) => (
-              <Text key={index} style={styles.note}>• {reason}</Text>
-            ))}
-
-            <Text style={styles.warning}>{analysis.riskWarning}</Text>
-          </View>
-        )}
-
-        <View style={styles.card}>
-          <Text style={styles.heading}>ALL COINS ({coins.length})</Text>
-
+        <Section title="ALL SPOT COINS">
           <TextInput
-            style={styles.input}
-            placeholder="Search coin or symbol..."
-            placeholderTextColor="#888"
+            style={styles.searchInput}
             value={search}
-            onChangeText={searchCoins}
+            onChangeText={setSearch}
+            placeholder="Search coin (e.g. BTCUSDT)"
+            placeholderTextColor={COLORS.muted}
             autoCapitalize="characters"
           />
 
-          {visibleCoins.map(coin => (
-            <Pressable
-              key={coin.symbol}
-              style={[
-                styles.coin,
-                selected?.symbol === coin.symbol && styles.selectedCoin
-              ]}
-              onPress={() => {
-                setSelected(coin);
-                setAnalysis(null);
-              }}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={styles.coinName}>{coin.name}</Text>
-                <Text style={styles.note}>{coin.symbol}</Text>
-              </View>
+          {loading ? (
+            <ActivityIndicator color={COLORS.gold} size="large" />
+          ) : (
+            visibleCoins.slice(0, 100).map(coin => {
+              const scanned = scanResults.find(
+                item => item.symbol === coin.symbol
+              );
 
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.price}>${price(coin.price)}</Text>
-                <Text style={[
-                  styles.change,
-                  { color: coin.change >= 0 ? '#27D17F' : '#FF5555' }
-                ]}>
-                  {Number(coin.change).toFixed(2)}%
-                </Text>
-              </View>
-            </Pressable>
-          ))}
-
-          {!loading && visibleCoins.length === 0 && (
-            <Text style={styles.note}>No matching coins found.</Text>
+              return (
+                <CoinRow
+                  key={coin.symbol}
+                  coin={coin}
+                  signal={scanned?.signal}
+                  active={selected?.symbol === coin.symbol}
+                  onPress={() => {
+                    setSelected(coin);
+                    setAnalysis(null);
+                  }}
+                />
+              );
+            })
           )}
-        </View>
 
-        <Text style={styles.footer}>TRADE WITH DISCIPLINE</Text>
+          <Text style={styles.smallText}>
+            Showing {Math.min(visibleCoins.length, 100)} of {visibleCoins.length} matching pairs.
+            Scanner processes the full loaded pair list.
+          </Text>
+        </Section>
+
+        <Text style={styles.footer}>
+          FREEDOM AI TRADER • SPOT MARKET ANALYSIS
+        </Text>
       </ScrollView>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#090909' },
-  content: { padding: 18, paddingTop: 30 },
-  brand: {
-    color: '#D6AD45', fontSize: 30, fontWeight: 'bold',
-    textAlign: 'center', letterSpacing: 4
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.bg
   },
-  title: {
-    color: '#FFFFFF', fontSize: 23, fontWeight: 'bold',
-    textAlign: 'center', marginTop: 5
+  content: {
+    padding: 14,
+    paddingBottom: 35
+  },
+  header: {
+    paddingVertical: 18,
+    alignItems: 'center'
+  },
+  brand: {
+    color: COLORS.gold,
+    fontSize: 23,
+    fontWeight: '900',
+    letterSpacing: 1
   },
   subtitle: {
-    color: '#B99A50', textAlign: 'center',
-    fontSize: 11, marginTop: 8, marginBottom: 25
+    color: COLORS.muted,
+    fontSize: 11,
+    marginTop: 5,
+    letterSpacing: 2
   },
-  card: {
-    backgroundColor: '#191919', borderColor: '#80652C',
-    borderWidth: 1, borderRadius: 12,
-    padding: 16, marginBottom: 18
+  marketStatus: {
+    backgroundColor: COLORS.panel,
+    borderRadius: 12,
+    padding: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14
   },
-  heading: {
-    color: '#D6AD45', fontSize: 17,
-    fontWeight: 'bold', marginBottom: 12, marginTop: 5
+  bigNumber: {
+    color: COLORS.gold,
+    fontSize: 27,
+    fontWeight: 'bold',
+    marginTop: 4
   },
-  info: { color: '#FFFFFF', fontSize: 14, marginVertical: 6 },
-  button: {
-    backgroundColor: '#80652C', padding: 13,
-    borderRadius: 8, marginTop: 10
+  section: {
+    backgroundColor: COLORS.panel,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border
   },
-  modeButton: {
-    backgroundColor: '#333333', padding: 12,
-    borderRadius: 8, flex: 1, alignItems: 'center'
+  sectionTitle: {
+    color: COLORS.gold,
+    fontSize: 15,
+    fontWeight: 'bold',
+    marginBottom: 12
   },
-  activeMode: { backgroundColor: '#80652C' },
-  row: { flexDirection: 'row', gap: 10 },
+  muted: {
+    color: COLORS.muted,
+    fontSize: 12
+  },
+  smallText: {
+    color: COLORS.muted,
+    fontSize: 11,
+    marginTop: 5
+  },
+  bodyText: {
+    color: COLORS.text,
+    fontSize: 13,
+    marginBottom: 10
+  },
+  outlineButton: {
+    borderWidth: 1,
+    borderColor: COLORS.gold,
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12
+  },
   buttonText: {
-    color: '#FFFFFF', textAlign: 'center', fontWeight: 'bold'
+    color: COLORS.gold,
+    fontWeight: 'bold',
+    fontSize: 11
   },
-  input: {
-    backgroundColor: '#292929', color: '#FFFFFF',
-    padding: 12, borderRadius: 8, marginBottom: 10
+  primaryButton: {
+    backgroundColor: COLORS.gold,
+    borderRadius: 9,
+    padding: 14,
+    alignItems: 'center',
+    marginTop: 12,
+    marginBottom: 10
   },
-  coin: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', padding: 12,
-    borderBottomWidth: 1, borderBottomColor: '#333333'
+  primaryButtonText: {
+    color: '#111111',
+    fontWeight: '900',
+    fontSize: 12
   },
-  selectedCoin: { backgroundColor: '#303020', borderRadius: 8 },
-  coinName: { color: '#FFFFFF', fontSize: 14, fontWeight: 'bold' },
-  selectedName: { color: '#FFFFFF', fontSize: 23, fontWeight: 'bold' },
-  price: { color: '#FFFFFF', fontSize: 14, fontWeight: 'bold' },
-  change: { fontSize: 13, marginTop: 5 },
-  signal: { fontSize: 22, fontWeight: 'bold', marginVertical: 8 },
-  note: { color: '#999999', fontSize: 11, marginTop: 5 },
-  error: { color: '#FF5555', marginTop: 12 },
-  warning: { color: '#E5B95C', marginTop: 15, fontSize: 12 },
+  progressBox: {
+    backgroundColor: COLORS.panel2,
+    borderRadius: 8,
+    padding: 12,
+    alignItems: 'center',
+    marginVertical: 8
+  },
+  progressText: {
+    color: COLORS.text,
+    marginTop: 8,
+    fontWeight: 'bold'
+  },
+  infoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border
+  },
+  infoValue: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: 'bold',
+    maxWidth: '58%',
+    textAlign: 'right'
+  },
+  selectedSymbol: {
+    color: COLORS.text,
+    fontSize: 22,
+    fontWeight: 'bold'
+  },
+  bigPrice: {
+    color: COLORS.gold,
+    fontSize: 25,
+    fontWeight: 'bold',
+    marginTop: 5
+  },
+  signalTitle: {
+    fontSize: 21,
+    fontWeight: '900',
+    marginBottom: 8
+  },
+  warningText: {
+    color: COLORS.yellow,
+    fontSize: 11,
+    marginTop: 12,
+    lineHeight: 17
+  },
+  errorText: {
+    color: COLORS.red,
+    marginBottom: 12,
+    fontSize: 12
+  },
+  tabRow: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.panel,
+    borderRadius: 9,
+    padding: 4,
+    marginBottom: 14
+  },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderRadius: 7
+  },
+  activeTab: {
+    backgroundColor: COLORS.panel2,
+    borderWidth: 1,
+    borderColor: COLORS.gold
+  },
+  tabText: {
+    color: COLORS.muted,
+    fontSize: 10,
+    fontWeight: 'bold'
+  },
+  coinRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border
+  },
+  selectedCoin: {
+    backgroundColor: '#292315',
+    paddingHorizontal: 8,
+    borderRadius: 7
+  },
+  coinName: {
+    color: COLORS.text,
+    fontSize: 13,
+    fontWeight: 'bold'
+  },
+  coinPrice: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: 'bold'
+  },
+  searchInput: {
+    backgroundColor: COLORS.panel2,
+    borderRadius: 8,
+    color: COLORS.text,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 8,
+    fontSize: 13
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border
+  },
   footer: {
-    color: '#A88B43', textAlign: 'center',
-    marginTop: 15, marginBottom: 25, letterSpacing: 2
+    color: COLORS.muted,
+    textAlign: 'center',
+    fontSize: 10,
+    marginVertical: 12
   }
 });
