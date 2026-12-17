@@ -1,6 +1,9 @@
 
-const BINANCE_SPOT = 'https://api.binance.com';
-const BINANCE_FUTURES = 'https://fapi.binance.com';
+const BINANCE_ENDPOINTS = [
+  'https://data-api.binance.vision',
+  'https://api.binance.com'
+];
+
 const KUCOIN = 'https://api.kucoin.com';
 
 export const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h'];
@@ -24,45 +27,49 @@ function normalizeBinance(rows) {
   }));
 }
 
-async function fetchBinance(symbol, interval, market) {
-  const base = market === 'FUTURES'
-    ? BINANCE_FUTURES
-    : BINANCE_SPOT;
-
-  const path = market === 'FUTURES'
-    ? '/fapi/v1/klines'
-    : '/api/v3/klines';
-
-  const url = `${base}${path}?symbol=${encodeURIComponent(symbol)}&interval=${interval}&limit=210`;
-
+async function fetchJson(url) {
   const response = await fetch(url);
 
   if (!response.ok) {
-    throw new Error(`Binance ${market} candle error: ${response.status}`);
+    throw new Error(`HTTP ${response.status}`);
   }
 
-  const data = await response.json();
+  return response.json();
+}
 
-  if (!Array.isArray(data) || data.length < 200) {
-    throw new Error(`Insufficient ${interval} candle data`);
+async function fetchBinance(symbol, interval) {
+  let lastError;
+
+  for (const base of BINANCE_ENDPOINTS) {
+    try {
+      const url =
+        `${base}/api/v3/klines?symbol=${encodeURIComponent(symbol)}` +
+        `&interval=${interval}&limit=210`;
+
+      const rows = await fetchJson(url);
+
+      if (!Array.isArray(rows) || rows.length < 200) {
+        throw new Error(`Insufficient ${interval} candles`);
+      }
+
+      return normalizeBinance(rows);
+    } catch (error) {
+      lastError = error;
+    }
   }
 
-  return normalizeBinance(data);
+  throw lastError || new Error('Binance candle data unavailable');
 }
 
 async function fetchKucoin(symbol, interval) {
-  const base = symbol.replace(/USDT$/, '-USDT');
+  const pair = symbol.replace(/USDT$/, '-USDT');
   const type = KUCOIN_INTERVALS[interval];
 
-  const url = `${KUCOIN}/api/v1/market/candles?symbol=${encodeURIComponent(base)}&type=${type}`;
+  const url =
+    `${KUCOIN}/api/v1/market/candles?symbol=${encodeURIComponent(pair)}` +
+    `&type=${type}`;
 
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`KuCoin candle error: ${response.status}`);
-  }
-
-  const result = await response.json();
+  const result = await fetchJson(url);
   const rows = result.data || [];
 
   const candles = rows.map(row => ({
@@ -75,29 +82,31 @@ async function fetchKucoin(symbol, interval) {
   })).reverse();
 
   if (candles.length < 200) {
-    throw new Error('KuCoin returned insufficient candle data');
+    throw new Error(`Insufficient KuCoin ${interval} candles`);
   }
 
   return candles;
 }
 
-export async function getCandles(symbol, interval, market = 'SPOT') {
+export async function getCandles(symbol, interval) {
   try {
-    return await fetchBinance(symbol, interval, market);
+    return await fetchBinance(symbol, interval);
   } catch (binanceError) {
-    if (market === 'FUTURES') {
-      throw binanceError;
+    try {
+      return await fetchKucoin(symbol, interval);
+    } catch (kucoinError) {
+      throw new Error(
+        `${symbol} ${interval}: Binance and KuCoin candle data unavailable`
+      );
     }
-
-    return await fetchKucoin(symbol, interval);
   }
 }
 
-export async function getAllTimeframeCandles(symbol, market = 'SPOT') {
+export async function getAllTimeframeCandles(symbol) {
   const result = {};
 
   for (const timeframe of TIMEFRAMES) {
-    result[timeframe] = await getCandles(symbol, timeframe, market);
+    result[timeframe] = await getCandles(symbol, timeframe);
   }
 
   return result;
