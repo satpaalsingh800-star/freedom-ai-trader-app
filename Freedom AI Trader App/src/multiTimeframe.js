@@ -64,13 +64,13 @@ export function analyzeMultipleTimeframes(candleData) {
   let message = 'No confirmed multi-timeframe setup';
 
   if (higherBearish) {
-    signal = 'SELL / EXIT WATCH';
+    signal = 'SELL';
     message = '1h and 4h trends are bearish';
   } else if (shortBearish) {
     signal = 'SELL / EXIT WATCH';
     message = 'Short-term momentum is bearish';
   } else if (shortBullish && mediumBullish && !higherBearish) {
-    signal = 'EARLY BUY WATCH';
+    signal = 'BUY';
     message = '1m, 5m and 15m trends are aligned bullish';
   }
 
