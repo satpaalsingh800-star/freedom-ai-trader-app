@@ -1,105 +1,120 @@
 
-const average = (values) =>
-  values.reduce((sum, value) => sum + value, 0) / values.length;
+const MIN_CANDLES = 200;
+
+function average(values) {
+  if (!values.length) return 0;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
 
 function emaSeries(values, period) {
   if (values.length < period) return [];
 
-  const result = [];
-  let current = average(values.slice(0, period));
   const multiplier = 2 / (period + 1);
+  const result = [];
 
-  result.push(current);
+  let current = average(values.slice(0, period));
+  result[period - 1] = current;
 
   for (let i = period; i < values.length; i++) {
-    current = (values[i] - current) * multiplier + current;
-    result.push(current);
+    current = values[i] * multiplier + current * (1 - multiplier);
+    result[i] = current;
   }
 
   return result;
 }
 
-function rsi(values, period = 14) {
-  if (values.length <= period) return null;
+function calculateRSI(values, period = 14) {
+  if (values.length <= period) return 50;
 
-  let gain = 0;
-  let loss = 0;
+  let gains = 0;
+  let losses = 0;
 
   for (let i = 1; i <= period; i++) {
     const change = values[i] - values[i - 1];
-    gain += Math.max(change, 0);
-    loss += Math.max(-change, 0);
+
+    if (change > 0) gains += change;
+    else losses += Math.abs(change);
   }
 
-  let avgGain = gain / period;
-  let avgLoss = loss / period;
+  let averageGain = gains / period;
+  let averageLoss = losses / period;
 
   for (let i = period + 1; i < values.length; i++) {
     const change = values[i] - values[i - 1];
 
-    avgGain = (avgGain * (period - 1) +
-      Math.max(change, 0)) / period;
+    const gain = Math.max(change, 0);
+    const loss = Math.max(-change, 0);
 
-    avgLoss = (avgLoss * (period - 1) +
-      Math.max(-change, 0)) / period;
+    averageGain =
+      (averageGain * (period - 1) + gain) / period;
+
+    averageLoss =
+      (averageLoss * (period - 1) + loss) / period;
   }
 
-  if (avgLoss === 0) return 100;
+  if (averageLoss === 0) return 100;
+  if (averageGain === 0) return 0;
 
-  return 100 - 100 / (1 + avgGain / avgLoss);
+  const rs = averageGain / averageLoss;
+  return 100 - 100 / (1 + rs);
 }
 
 function calculateMACD(values) {
-  if (values.length < 35) return null;
-
   const fast = emaSeries(values, 12);
   const slow = emaSeries(values, 26);
 
-  const macdLine = fast
-    .slice(fast.length - slow.length)
-    .map((value, i) => value - slow[i]);
+  if (!fast.length || !slow.length) {
+    return { macd: 0, signal: 0, histogram: 0 };
+  }
 
-  const signalLine = emaSeries(macdLine, 9);
+  const macdValues = [];
 
-  if (!signalLine.length) return null;
+  for (let i = 0; i < values.length; i++) {
+    if (Number.isFinite(fast[i]) && Number.isFinite(slow[i])) {
+      macdValues.push({
+        index: i,
+        value: fast[i] - slow[i]
+      });
+    }
+  }
 
-  const line = macdLine[macdLine.length - 1];
-  const signal = signalLine[signalLine.length - 1];
+  const signalValues = emaSeries(
+    macdValues.map(item => item.value),
+    9
+  );
+
+  const lastMACD = macdValues[macdValues.length - 1].value;
+  const lastSignal = signalValues[signalValues.length - 1];
 
   return {
-    line,
-    signal,
-    histogram: line - signal
+    macd: lastMACD,
+    signal: lastSignal,
+    histogram: lastMACD - lastSignal
   };
 }
 
 function calculateATR(candles, period = 14) {
-  if (candles.length <= period) return null;
+  if (candles.length < period + 1) return 0;
 
-  const ranges = candles.map((c, i) => {
-    if (i === 0) return c.high - c.low;
+  const trueRanges = [];
 
-    const previous = candles[i - 1].close;
+  for (let i = 1; i < candles.length; i++) {
+    const current = candles[i];
+    const previous = candles[i - 1];
 
-    return Math.max(
-      c.high - c.low,
-      Math.abs(c.high - previous),
-      Math.abs(c.low - previous)
+    const range1 = current.high - current.low;
+    const range2 = Math.abs(current.high - previous.close);
+    const range3 = Math.abs(current.low - previous.close);
+
+    trueRanges.push(
+      Math.max(range1, range2, range3)
     );
-  });
-
-  let atr = average(ranges.slice(1, period + 1));
-
-  for (let i = period + 1; i < ranges.length; i++) {
-    atr = (atr * (period - 1) + ranges[i]) / period;
   }
 
-  return atr;
+  return average(trueRanges.slice(-period));
 }
 
 function calculateBollinger(values, period = 20) {
-  if (values.length < period) return null;
-
   const recent = values.slice(-period);
   const middle = average(recent);
 
@@ -110,186 +125,282 @@ function calculateBollinger(values, period = 20) {
   const deviation = Math.sqrt(variance);
 
   return {
-    upper: middle + 2 * deviation,
+    upper: middle + deviation * 2,
     middle,
-    lower: middle - 2 * deviation
+    lower: middle - deviation * 2
   };
 }
 
 function calculateSupertrend(candles, period = 10, multiplier = 3) {
-  if (candles.length < period + 2) return null;
+  if (candles.length < period + 1) {
+    return { value: 0, direction: 'NEUTRAL' };
+  }
 
-  let atr = calculateATR(candles, period);
-  if (!atr) return null;
+  const atr = calculateATR(candles, period);
 
-  let upper = 0;
-  let lower = 0;
-  let direction = 1;
+  if (!Number.isFinite(atr) || atr <= 0) {
+    return { value: 0, direction: 'NEUTRAL' };
+  }
+
+  let upperBand = 0;
+  let lowerBand = 0;
+  let direction = 'BULLISH';
+  let supertrend = 0;
 
   for (let i = period; i < candles.length; i++) {
     const candle = candles[i];
-    const middle = (candle.high + candle.low) / 2;
+    const previous = candles[i - 1];
 
+    const middle = (candle.high + candle.low) / 2;
     const basicUpper = middle + multiplier * atr;
     const basicLower = middle - multiplier * atr;
 
     if (i === period) {
-      upper = basicUpper;
-      lower = basicLower;
-      continue;
+      upperBand = basicUpper;
+      lowerBand = basicLower;
+      direction =
+        candle.close >= middle ? 'BULLISH' : 'BEARISH';
+    } else {
+      upperBand =
+        basicUpper < upperBand || previous.close > upperBand
+          ? basicUpper
+          : upperBand;
+
+      lowerBand =
+        basicLower > lowerBand || previous.close < lowerBand
+          ? basicLower
+          : lowerBand;
+
+      if (direction === 'BULLISH') {
+        if (candle.close < lowerBand) {
+          direction = 'BEARISH';
+        }
+      } else if (candle.close > upperBand) {
+        direction = 'BULLISH';
+      }
     }
 
-    const previousClose = candles[i - 1].close;
-
-    upper = basicUpper < upper || previousClose > upper
-      ? basicUpper : upper;
-
-    lower = basicLower > lower || previousClose < lower
-      ? basicLower : lower;
-
-    if (direction === 1 && candle.close < lower) {
-      direction = -1;
-    } else if (direction === -1 && candle.close > upper) {
-      direction = 1;
-    }
+    supertrend =
+      direction === 'BULLISH' ? lowerBand : upperBand;
   }
 
   return {
-    direction: direction === 1 ? 'BULLISH' : 'BEARISH',
-    value: direction === 1 ? lower : upper
+    value: supertrend,
+    direction
+  };
+}
+
+function calculateVolumeRatio(candles, period = 20) {
+  if (candles.length < period + 1) return 0;
+
+  const previousVolumes = candles
+    .slice(-(period + 1), -1)
+    .map(candle => candle.volume);
+
+  const averageVolume = average(previousVolumes);
+  const currentVolume = candles[candles.length - 1].volume;
+
+  if (averageVolume <= 0) return 0;
+
+  return currentVolume / averageVolume;
+}
+
+function calculateBreakout(candles, period = 20) {
+  if (candles.length < period + 1) {
+    return {
+      bullish: false,
+      bearish: false
+    };
+  }
+
+  const previous = candles.slice(-(period + 1), -1);
+
+  const highest = Math.max(...previous.map(c => c.high));
+  const lowest = Math.min(...previous.map(c => c.low));
+
+  const current = candles[candles.length - 1];
+
+  return {
+    bullish: current.close > highest,
+    bearish: current.close < lowest
   };
 }
 
 export function analyzeCandles(candles) {
-  if (!Array.isArray(candles) || candles.length < 200) {
+  if (!Array.isArray(candles) || candles.length < MIN_CANDLES) {
     return {
       signal: 'WAIT',
-      message: '200 candles required',
-      score: 0
+      score: 0,
+      message: 'Insufficient candle data'
     };
   }
 
-  const clean = candles.map(c => ({
-    open: Number(c.open),
-    high: Number(c.high),
-    low: Number(c.low),
-    close: Number(c.close),
-    volume: Number(c.volume)
+  const validCandles = candles.filter(candle =>
+    Number.isFinite(Number(candle.open)) &&
+    Number.isFinite(Number(candle.high)) &&
+    Number.isFinite(Number(candle.low)) &&
+    Number.isFinite(Number(candle.close)) &&
+    Number.isFinite(Number(candle.volume)) &&
+    Number(candle.close) > 0 &&
+    Number(candle.high) >= Number(candle.low)
+  ).map(candle => ({
+    open: Number(candle.open),
+    high: Number(candle.high),
+    low: Number(candle.low),
+    close: Number(candle.close),
+    volume: Number(candle.volume)
   }));
 
-  const valid = clean.every(c =>
-    Number.isFinite(c.open) &&
-    Number.isFinite(c.high) &&
-    Number.isFinite(c.low) &&
-    Number.isFinite(c.close) &&
-    Number.isFinite(c.volume) &&
-    c.close > 0 &&
-    c.high >= c.low &&
-    c.volume >= 0
-  );
-
-  if (!valid) {
-    return { signal: 'WAIT', message: 'Invalid candle data', score: 0 };
+  if (validCandles.length < MIN_CANDLES) {
+    return {
+      signal: 'WAIT',
+      score: 0,
+      message: 'Invalid or insufficient candle data'
+    };
   }
 
-  const closes = clean.map(c => c.close);
-  const last = clean[clean.length - 1];
+  const closes = validCandles.map(candle => candle.close);
+  const current = validCandles[validCandles.length - 1];
 
-  const e7 = emaSeries(closes, 7);
-  const e30 = emaSeries(closes, 30);
-  const e200 = emaSeries(closes, 200);
+  const ema7Series = emaSeries(closes, 7);
+  const ema30Series = emaSeries(closes, 30);
+  const ema200Series = emaSeries(closes, 200);
 
-  const ema7 = e7[e7.length - 1];
-  const ema30 = e30[e30.length - 1];
-  const ema200 = e200[e200.length - 1];
+  const ema7 = ema7Series[ema7Series.length - 1];
+  const ema30 = ema30Series[ema30Series.length - 1];
+  const ema200 = ema200Series[ema200Series.length - 1];
 
-  const rsiValue = rsi(closes);
+  const price = current.close;
+  const rsi = calculateRSI(closes);
   const macd = calculateMACD(closes);
-  const bands = calculateBollinger(closes);
-  const atr = calculateATR(clean);
-  const trend = calculateSupertrend(clean);
+  const atr = calculateATR(validCandles);
+  const bollinger = calculateBollinger(closes);
+  const supertrend = calculateSupertrend(validCandles);
+  const volumeRatio = calculateVolumeRatio(validCandles);
+  const breakout = calculateBreakout(validCandles);
 
-  const recentVolume = average(clean.slice(-5).map(c => c.volume));
-  const previousVolume = average(clean.slice(-25, -5).map(c => c.volume));
+  let bullishPoints = 0;
+  let bearishPoints = 0;
 
-  const volumeRatio = previousVolume > 0
-    ? recentVolume / previousVolume
-    : 0;
-
-  const recentHigh = Math.max(...clean.slice(-20, -1).map(c => c.high));
-
-  let score = 0;
   const reasons = [];
 
+  // EMA trend
   if (ema7 > ema30) {
-    score++;
-    reasons.push('EMA bullish');
+    bullishPoints++;
+    reasons.push('EMA 7 is above EMA 30');
+  } else if (ema7 < ema30) {
+    bearishPoints++;
+    reasons.push('EMA 7 is below EMA 30');
   }
 
-  if (ema30 > ema200) {
-    score++;
-    reasons.push('Long trend bullish');
+  // Long-term trend
+  if (price > ema200) {
+    bullishPoints++;
+    reasons.push('Price is above EMA 200');
+  } else if (price < ema200) {
+    bearishPoints++;
+    reasons.push('Price is below EMA 200');
   }
 
-  if (last.close > ema200) score++;
-
-  if (rsiValue >= 50 && rsiValue < 70) {
-    score++;
-    reasons.push('RSI momentum positive');
+  // RSI momentum
+  if (rsi >= 50 && rsi <= 70) {
+    bullishPoints++;
+    reasons.push('RSI shows positive momentum');
+  } else if (rsi < 45) {
+    bearishPoints++;
+    reasons.push('RSI shows weak momentum');
   }
 
-  if (macd && macd.histogram > 0) {
-    score++;
-    reasons.push('MACD bullish');
+  // MACD
+  if (macd.histogram > 0 && macd.macd > macd.signal) {
+    bullishPoints++;
+    reasons.push('MACD bullish momentum');
+  } else if (macd.histogram < 0 && macd.macd < macd.signal) {
+    bearishPoints++;
+    reasons.push('MACD bearish momentum');
   }
 
-  if (volumeRatio >= 1.5) {
-    score++;
-    reasons.push('Volume rising');
+  // Supertrend
+  if (supertrend.direction === 'BULLISH') {
+    bullishPoints++;
+    reasons.push('Supertrend is bullish');
+  } else if (supertrend.direction === 'BEARISH') {
+    bearishPoints++;
+    reasons.push('Supertrend is bearish');
   }
 
-  if (last.close > recentHigh) {
-    score++;
-    reasons.push('Recent high breakout');
+  // Volume confirmation
+  if (volumeRatio >= 1.2 && current.close > current.open) {
+    bullishPoints++;
+    reasons.push('Buying volume is above average');
+  } else if (volumeRatio >= 1.2 && current.close < current.open) {
+    bearishPoints++;
+    reasons.push('Selling volume is above average');
   }
 
-  if (trend && trend.direction === 'BULLISH') {
-    score++;
-    reasons.push('Supertrend bullish');
+  // Bollinger position
+  if (price > bollinger.middle && price < bollinger.upper) {
+    bullishPoints++;
+    reasons.push('Price is in upper half of Bollinger Bands');
+  } else if (price < bollinger.middle && price > bollinger.lower) {
+    bearishPoints++;
+    reasons.push('Price is in lower half of Bollinger Bands');
   }
 
-  let signal = 'HOLD';
-
-  if (score >= 6 && rsiValue < 75) {
-    signal = 'EARLY BUY WATCH';
-  } else if (score <= 2 || rsiValue >= 80) {
-    signal = 'EXIT / SELL WATCH';
+  // Recent breakout
+  if (breakout.bullish) {
+    bullishPoints++;
+    reasons.push('Price broke above recent high');
+  } else if (breakout.bearish) {
+    bearishPoints++;
+    reasons.push('Price broke below recent low');
   }
 
-  const stopLoss = atr ? last.close - atr * 1.5 : null;
-  const target1 = atr ? last.close + atr * 2 : null;
-  const target2 = atr ? last.close + atr * 3 : null;
+  const score = Math.round(
+    (bullishPoints / 8) * 100
+  );
+
+  let signal = 'WAIT';
+
+  if (bullishPoints >= 6 && rsi < 75) {
+    signal = 'BUY';
+  } else if (bearishPoints >= 6 || rsi >= 80) {
+    signal = 'SELL';
+  }
+
+  const entry = price;
+  const stopLoss = atr > 0 ? price - atr * 1.5 : null;
+  const target1 = atr > 0 ? price + atr * 2 : null;
+  const target2 = atr > 0 ? price + atr * 3 : null;
 
   return {
     signal,
     score,
-    maximumScore: 8,
-    price: last.close,
-    rsi: rsiValue,
-    ema7,
-    ema30,
-    ema200,
-    macd,
-    volumeRatio,
-    bollinger: bands,
-    supertrend: trend,
-    atr,
-    entry: last.close,
+    price,
+    entry,
     stopLoss,
     target1,
     target2,
+    ema7,
+    ema30,
+    ema200,
+    rsi,
+    macd: macd.macd,
+    macdSignal: macd.signal,
+    macdHistogram: macd.histogram,
+    atr,
+    bollinger,
+    supertrend: supertrend.value,
+    supertrendDirection: supertrend.direction,
+    volumeRatio,
+    bullishPoints,
+    bearishPoints,
     reasons,
-    predictionHorizon: '15–30 minutes',
-    message: 'Probability-based setup, not a guaranteed prediction'
+    message:
+      signal === 'BUY'
+        ? 'Bullish indicator confirmation detected'
+        : signal === 'SELL'
+          ? 'Bearish indicator confirmation detected'
+          : 'No strong confirmation. Wait for a clearer setup.'
   };
 }
