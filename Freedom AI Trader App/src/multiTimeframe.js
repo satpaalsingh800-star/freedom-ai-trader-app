@@ -3,26 +3,21 @@ import { analyzeCandles } from './indicators';
 import { TIMEFRAMES } from './candles';
 
 function getTrend(result) {
-  if (
-    !result ||
-    !Number.isFinite(Number(result.ema7)) ||
-    !Number.isFinite(Number(result.ema30)) ||
-    !Number.isFinite(Number(result.ema200)) ||
-    !Number.isFinite(Number(result.price))
-  ) {
+  if (!result || !Number.isFinite(result.price)) {
     return 'INSUFFICIENT DATA';
   }
 
-  const ema7 = Number(result.ema7);
-  const ema30 = Number(result.ema30);
-  const ema200 = Number(result.ema200);
-  const price = Number(result.price);
-
-  if (ema7 > ema30 && price > ema200) {
+  if (
+    result.ema7 > result.ema30 &&
+    result.price > result.ema200
+  ) {
     return 'BULLISH';
   }
 
-  if (ema7 < ema30 && price < ema200) {
+  if (
+    result.ema7 < result.ema30 &&
+    result.price < result.ema200
+  ) {
     return 'BEARISH';
   }
 
@@ -39,8 +34,9 @@ export function analyzeMultipleTimeframes(candleData) {
     if (!Array.isArray(candles) || candles.length < 200) {
       return {
         signal: 'WAIT',
-        message: `Insufficient ${timeframe} candle data`,
+        strongBuy: false,
         score: 0,
+        message: `Insufficient ${timeframe} candle data`,
         results,
         trends,
         missingTimeframes: [timeframe],
@@ -51,15 +47,14 @@ export function analyzeMultipleTimeframes(candleData) {
 
     const result = analyzeCandles(candles);
 
-    if (!result || !Number.isFinite(Number(result.price))) {
+    if (!Number.isFinite(result.price)) {
       return {
         signal: 'WAIT',
-        message: `Unable to analyze ${timeframe} candles`,
+        strongBuy: false,
         score: 0,
+        message: `Unable to analyze ${timeframe}`,
         results,
-        trends,
-        market: 'SPOT',
-        riskWarning: 'Analysis data is incomplete.'
+        trends
       };
     }
 
@@ -87,8 +82,14 @@ export function analyzeMultipleTimeframes(candleData) {
     trends['4h'] === 'BEARISH';
 
   const latest = results['1m'];
+  const scoreValues = TIMEFRAMES.map(tf => results[tf].score);
+  const averageScore = Math.round(
+    scoreValues.reduce((sum, value) => sum + value, 0) /
+    scoreValues.length
+  );
 
   let signal = 'WAIT';
+  let strongBuy = false;
   let message = 'No confirmed multi-timeframe setup';
 
   if (higherBearish || shortBearish) {
@@ -98,33 +99,33 @@ export function analyzeMultipleTimeframes(candleData) {
     shortBullish &&
     mediumBullish &&
     higherBullish &&
-    Number(latest.score || 0) >= 75
+    results['1m'].signal === 'BUY' &&
+    results['5m'].signal === 'BUY' &&
+    results['15m'].signal === 'BUY' &&
+    averageScore >= 75
   ) {
     signal = 'BUY';
+    strongBuy = true;
     message = 'All five timeframes show bullish alignment.';
-  } else if (
-    shortBullish &&
-    mediumBullish &&
-    trends['1h'] !== 'BEARISH' &&
-    trends['4h'] !== 'BEARISH'
-  ) {
-    signal = 'BUY';
-    message = 'Short and medium timeframes show bullish alignment. Higher timeframe confirmation is developing.';
   } else {
     message = 'Wait for stronger trend confirmation.';
   }
 
+  const atr = latest.atr || 0;
+  const price = latest.price;
+
   return {
     signal,
+    strongBuy,
     message,
     market: 'SPOT',
     predictionHorizon: '15–30 minutes',
-    score: Number(latest.score || 0),
-    price: latest.price,
-    entry: latest.entry,
-    stopLoss: latest.stopLoss,
-    target1: latest.target1,
-    target2: latest.target2,
+    score: averageScore,
+    price,
+    entry: price,
+    stopLoss: price - atr * 1.5,
+    target1: price + atr * 2,
+    target2: price + atr * 3,
     reasons: latest.reasons || [],
     trends,
     results,
