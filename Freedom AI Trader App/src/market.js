@@ -14,40 +14,49 @@ async function fetchJson(url) {
   return response.json();
 }
 
-async function getFromEndpoint(baseUrl) {
-  const [info, tickers] = await Promise.all([
+async function fetchMarketFromBinance(baseUrl) {
+  const [exchangeInfo, tickers] = await Promise.all([
     fetchJson(`${baseUrl}/api/v3/exchangeInfo`),
     fetchJson(`${baseUrl}/api/v3/ticker/24hr`)
   ]);
 
-  if (!info.symbols || !Array.isArray(tickers)) {
-    throw new Error('Invalid Binance API response');
+  if (
+    !Array.isArray(exchangeInfo.symbols) ||
+    !Array.isArray(tickers)
+  ) {
+    throw new Error('Invalid Binance market response');
   }
 
-  const tradable = new Set(
-    info.symbols
-      .filter(
-        s =>
-          s.status === 'TRADING' &&
-          s.quoteAsset === 'USDT' &&
-          s.isSpotTradingAllowed
+  const tradableSymbols = new Set(
+    exchangeInfo.symbols
+      .filter(item =>
+        item.status === 'TRADING' &&
+        item.quoteAsset === 'USDT' &&
+        item.isSpotTradingAllowed === true
       )
-      .map(s => s.symbol)
+      .map(item => item.symbol)
   );
 
   const coins = tickers
-    .filter(t => tradable.has(t.symbol))
-    .map(t => ({
-      symbol: t.symbol,
-      name: t.symbol.replace('USDT', ''),
-      price: Number(t.lastPrice),
-      change: Number(t.priceChangePercent),
-      volume: Number(t.quoteVolume),
-      high: Number(t.highPrice),
-      low: Number(t.lowPrice),
+    .filter(ticker => tradableSymbols.has(ticker.symbol))
+    .map(ticker => ({
+      symbol: ticker.symbol,
+      name: ticker.symbol.replace(/USDT$/, ''),
+      price: Number(ticker.lastPrice),
+      change: Number(ticker.priceChangePercent),
+      volume: Number(ticker.quoteVolume),
+      high: Number(ticker.highPrice),
+      low: Number(ticker.lowPrice),
+      open: Number(ticker.openPrice),
       source: 'BINANCE SPOT'
     }))
-    .filter(c => Number.isFinite(c.price) && c.price > 0)
+    .filter(coin =>
+      Number.isFinite(coin.price) &&
+      coin.price > 0 &&
+      Number.isFinite(coin.change) &&
+      Number.isFinite(coin.volume) &&
+      coin.volume > 0
+    )
     .sort((a, b) => b.volume - a.volume);
 
   if (coins.length === 0) {
@@ -62,13 +71,31 @@ export async function getMarketData() {
 
   for (const endpoint of BINANCE_ENDPOINTS) {
     try {
-      return await getFromEndpoint(endpoint);
+      const coins = await fetchMarketFromBinance(endpoint);
+      return coins;
     } catch (error) {
       lastError = error;
     }
   }
 
   throw new Error(
-    `All Binance endpoints failed: ${lastError?.message || 'Network error'}`
+    `Market data unavailable: ${
+      lastError?.message || 'Network error'
+    }`
   );
+}
+
+export function filterMarketByVolume(coins, minimumVolume = 0) {
+  if (!Array.isArray(coins)) return [];
+
+  return coins
+    .filter(coin =>
+      Number.isFinite(Number(coin.volume)) &&
+      Number(coin.volume) >= minimumVolume
+    )
+    .sort((a, b) => Number(b.volume) - Number(a.volume));
+}
+
+export function getTopVolumeCoins(coins, limit = 100) {
+  return filterMarketByVolume(coins).slice(0, limit);
 }
