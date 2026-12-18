@@ -7,23 +7,18 @@ const BINANCE_ENDPOINTS = [
 const MEME_SYMBOLS = new Set([
   'DOGE', 'SHIB', 'PEPE', 'BONK', 'FLOKI', 'WIF',
   'BABYDOGE', 'BOME', 'BRETT', 'POPCAT', 'MEW',
-  'TURBO', 'NEIRO', 'GOAT', 'PNUT', 'ACT',
-  'MOODENG', 'TRUMP', 'MELANIA', 'FARTCOIN',
-  'PENGU', 'NOT', 'DOGS', 'MEME', 'LADYS',
-  'ELON', 'SAMO', 'MYRO', 'SNEK', 'COQ',
-  'WOJAK', 'TOSHI', 'MOG', 'ANDY', 'DEGEN',
-  'SPX', 'GIGA', 'FWOG', 'MICHI', 'HIPPO',
-  'PONKE', 'SLERF', 'PORK', 'KISHU', 'AKITA',
-  'HOGE', 'CHEEMS', 'CATE', 'JELLYJELLY',
-  'CHILLGUY', 'USELESS', 'BAN', 'TROLL',
-  'WHY', 'CATDOG', 'MOTHER'
+  'TURBO', 'NEIRO', 'GOAT', 'PNUT', 'ACT', 'MOODENG',
+  'TRUMP', 'MELANIA', 'FARTCOIN', 'PENGU', 'NOT',
+  'DOGS', 'MEME', 'LADYS', 'ELON', 'SAMO', 'MYRO',
+  'SNEK', 'COQ', 'WOJAK', 'TOSHI', 'MOG', 'ANDY',
+  'DEGEN', 'SPX', 'GIGA', 'FWOG', 'MICHI', 'HIPPO',
+  'PONKE', 'SLERF', 'PORK', 'KISHU', 'AKITA', 'HOGE',
+  'CHEEMS', 'CATE', 'JELLYJELLY', 'CHILLGUY',
+  'USELESS', 'BAN', 'TROLL', 'WHY', 'CATDOG', 'MOTHER'
 ]);
 
 const PRIORITY_SYMBOLS = new Set([
-  'BITWAY',
-  'PROM',
-  'PROMO',
-  'MARS'
+  'BITWAY', 'PROM', 'PROMO', 'MARS'
 ]);
 
 const EXCLUDED_BASES = new Set([
@@ -41,7 +36,11 @@ const MEME_KEYWORDS = [
 
 async function fetchJson(url) {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+
   return response.json();
 }
 
@@ -159,9 +158,30 @@ export function getPriorityCoins(coins) {
 export function getScannerCandidates(coins) {
   if (!Array.isArray(coins)) return [];
 
-  return coins
-    .filter(c =>
-      ['MEME', 'ALTCOIN', 'PRIORITY'].includes(c.category)
-    )
-    .sort((a, b) => b.volume - a.volume);
+  const priority = coins.filter(c => c.category === 'PRIORITY');
+  const memes = coins.filter(c => c.category === 'MEME');
+  const altcoins = coins.filter(c => c.category === 'ALTCOIN');
+
+  const sortVolume = list =>
+    [...list].sort((a, b) => b.volume - a.volume);
+
+  // Include meme and priority coins instead of allowing
+  // high-volume altcoins to occupy the entire shortlist.
+  const combined = [
+    ...sortVolume(priority),
+    ...sortVolume(memes),
+    ...sortVolume(altcoins)
+  ];
+
+  const unique = [];
+  const seen = new Set();
+
+  for (const coin of combined) {
+    if (!seen.has(coin.symbol)) {
+      seen.add(coin.symbol);
+      unique.push(coin);
+    }
+  }
+
+  return unique.slice(0, 80);
 }
