@@ -67,8 +67,7 @@ function classifySignal(result) {
     trends['1m'] === 'BEARISH' &&
     trends['5m'] === 'BEARISH';
 
-  if (higherBearish || shortBearish || result.signal === 'SELL / EXIT WATCH') {
-    return 'SELL / EXIT';
+  if (higherBearish || shortBearish || result.signal === 'SELL') {
   }
 
   const alignedBullish =
@@ -81,7 +80,7 @@ function classifySignal(result) {
 
   if (alignedBullish && score >= 75) return 'STRONG BUY';
   if (
-    result.signal === 'EARLY BUY WATCH' ||
+    result.signal === 'BUY' ||
     (one?.signal === 'BUY' && five?.signal === 'BUY')
   ) {
     return 'BUY WATCH';
