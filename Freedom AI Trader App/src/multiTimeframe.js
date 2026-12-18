@@ -3,21 +3,26 @@ import { analyzeCandles } from './indicators';
 import { TIMEFRAMES } from './candles';
 
 function getTrend(result) {
-  if (!result || result.signal === 'WAIT') {
+  if (
+    !result ||
+    !Number.isFinite(Number(result.ema7)) ||
+    !Number.isFinite(Number(result.ema30)) ||
+    !Number.isFinite(Number(result.ema200)) ||
+    !Number.isFinite(Number(result.price))
+  ) {
     return 'INSUFFICIENT DATA';
   }
 
-  if (
-    result.ema7 > result.ema30 &&
-    result.price > result.ema200
-  ) {
+  const ema7 = Number(result.ema7);
+  const ema30 = Number(result.ema30);
+  const ema200 = Number(result.ema200);
+  const price = Number(result.price);
+
+  if (ema7 > ema30 && price > ema200) {
     return 'BULLISH';
   }
 
-  if (
-    result.ema7 < result.ema30 &&
-    result.price < result.ema200
-  ) {
+  if (ema7 < ema30 && price < ema200) {
     return 'BEARISH';
   }
 
@@ -29,68 +34,102 @@ export function analyzeMultipleTimeframes(candleData) {
   const trends = {};
 
   for (const timeframe of TIMEFRAMES) {
-    const candles = candleData?.[timeframe] || [];
+    const candles = candleData?.[timeframe];
 
-    if (candles.length < 200) {
+    if (!Array.isArray(candles) || candles.length < 200) {
       return {
         signal: 'WAIT',
         message: `Insufficient ${timeframe} candle data`,
-        missingTimeframes: [timeframe],
+        score: 0,
         results,
         trends,
-        market: 'SPOT'
+        missingTimeframes: [timeframe],
+        market: 'SPOT',
+        riskWarning: 'Insufficient market data. No trade signal.'
       };
     }
 
-    results[timeframe] = analyzeCandles(candles);
-    trends[timeframe] = getTrend(results[timeframe]);
+    const result = analyzeCandles(candles);
+
+    if (!result || !Number.isFinite(Number(result.price))) {
+      return {
+        signal: 'WAIT',
+        message: `Unable to analyze ${timeframe} candles`,
+        score: 0,
+        results,
+        trends,
+        market: 'SPOT',
+        riskWarning: 'Analysis data is incomplete.'
+      };
+    }
+
+    results[timeframe] = result;
+    trends[timeframe] = getTrend(result);
   }
 
   const shortBullish =
     trends['1m'] === 'BULLISH' &&
     trends['5m'] === 'BULLISH';
 
-  const mediumBullish = trends['15m'] === 'BULLISH';
+  const mediumBullish =
+    trends['15m'] === 'BULLISH';
 
-  const higherBearish =
-    trends['1h'] === 'BEARISH' &&
-    trends['4h'] === 'BEARISH';
+  const higherBullish =
+    trends['1h'] === 'BULLISH' &&
+    trends['4h'] === 'BULLISH';
 
   const shortBearish =
     trends['1m'] === 'BEARISH' &&
     trends['5m'] === 'BEARISH';
 
+  const higherBearish =
+    trends['1h'] === 'BEARISH' &&
+    trends['4h'] === 'BEARISH';
+
+  const latest = results['1m'];
+
   let signal = 'WAIT';
   let message = 'No confirmed multi-timeframe setup';
 
-  if (higherBearish) {
+  if (higherBearish || shortBearish) {
     signal = 'SELL';
-    message = '1h and 4h trends are bearish';
-  } else if (shortBearish) {
-    signal = 'SELL / EXIT WATCH';
-    message = 'Short-term momentum is bearish';
-  } else if (shortBullish && mediumBullish && !higherBearish) {
+    message = 'Bearish momentum detected. Review exit risk.';
+  } else if (
+    shortBullish &&
+    mediumBullish &&
+    higherBullish &&
+    Number(latest.score || 0) >= 75
+  ) {
     signal = 'BUY';
-    message = '1m, 5m and 15m trends are aligned bullish';
+    message = 'All five timeframes show bullish alignment.';
+  } else if (
+    shortBullish &&
+    mediumBullish &&
+    trends['1h'] !== 'BEARISH' &&
+    trends['4h'] !== 'BEARISH'
+  ) {
+    signal = 'BUY';
+    message = 'Short and medium timeframes show bullish alignment. Higher timeframe confirmation is developing.';
+  } else {
+    message = 'Wait for stronger trend confirmation.';
   }
-
-  const latest = results['1m'];
 
   return {
     signal,
     message,
     market: 'SPOT',
     predictionHorizon: '15–30 minutes',
-    trends,
-    results,
+    score: Number(latest.score || 0),
     price: latest.price,
     entry: latest.entry,
     stopLoss: latest.stopLoss,
     target1: latest.target1,
     target2: latest.target2,
-    score: latest.score,
     reasons: latest.reasons || [],
-    riskWarning: 'Spot market analysis only. No automatic order execution.',
-    timeframes: TIMEFRAMES
+    trends,
+    results,
+    timeframes: TIMEFRAMES,
+    riskWarning:
+      'Spot analysis only. Signals are estimates, not guaranteed pump predictions. No automatic orders are placed.'
   };
 }
