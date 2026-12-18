@@ -31,24 +31,13 @@ const COLORS = {
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h'];
 
 function money(value) {
-  if (!Number.isFinite(Number(value))) return '--';
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+    return '--';
+  }
+
   return Number(value).toLocaleString('en-IN', {
     maximumFractionDigits: 8
   });
-}
-
-function getTrend(result) {
-  if (!result || result.signal === 'WAIT') return 'INSUFFICIENT DATA';
-
-  if (result.ema7 > result.ema30 && result.price > result.ema200) {
-    return 'BULLISH';
-  }
-
-  if (result.ema7 < result.ema30 && result.price < result.ema200) {
-    return 'BEARISH';
-  }
-
-  return 'SIDEWAYS';
 }
 
 function classifySignal(result) {
@@ -57,7 +46,6 @@ function classifySignal(result) {
   const trends = result.trends || {};
   const one = result.results?.['1m'];
   const five = result.results?.['5m'];
-  const fifteen = result.results?.['15m'];
 
   const higherBearish =
     trends['1h'] === 'BEARISH' &&
@@ -67,18 +55,42 @@ function classifySignal(result) {
     trends['1m'] === 'BEARISH' &&
     trends['5m'] === 'BEARISH';
 
-  if (higherBearish || shortBearish || result.signal === 'SELL') {
+  // SELL signal must take priority over BUY.
+  if (
+    higherBearish ||
+    shortBearish ||
+    result.signal === 'SELL' ||
+    result.signal === 'SELL / EXIT WATCH'
+  ) {
+    return 'SELL / EXIT';
   }
 
-  const alignedBullish =
+  const shortAndMediumBullish =
     trends['1m'] === 'BULLISH' &&
     trends['5m'] === 'BULLISH' &&
-    trends['15m'] === 'BULLISH' &&
-    trends['1h'] !== 'BEARISH';
+    trends['15m'] === 'BULLISH';
+
+  const higherTimeframesBullish =
+    trends['1h'] === 'BULLISH' &&
+    trends['4h'] === 'BULLISH';
 
   const score = Number(result.score || 0);
 
-  if (alignedBullish && score >= 75) return 'STRONG BUY';
+  // Strong BUY requires all five timeframes to agree.
+  if (shortAndMediumBullish && higherTimeframesBullish && score >= 75) {
+    return 'STRONG BUY';
+  }
+
+  // BUY WATCH requires short and medium trend confirmation.
+  if (
+    shortAndMediumBullish &&
+    trends['1h'] !== 'BEARISH' &&
+    trends['4h'] !== 'BEARISH'
+  ) {
+    return 'BUY WATCH';
+  }
+
+  // Early watch only, not a confirmed entry.
   if (
     result.signal === 'BUY' ||
     (one?.signal === 'BUY' && five?.signal === 'BUY')
@@ -90,8 +102,14 @@ function classifySignal(result) {
 }
 
 function signalColor(signal) {
-  if (signal === 'STRONG BUY' || signal === 'BUY WATCH') return COLORS.green;
-  if (signal === 'SELL / EXIT') return COLORS.red;
+  if (signal === 'STRONG BUY' || signal === 'BUY WATCH') {
+    return COLORS.green;
+  }
+
+  if (signal === 'SELL / EXIT') {
+    return COLORS.red;
+  }
+
   return COLORS.yellow;
 }
 
@@ -132,9 +150,11 @@ function CoinRow({ coin, onPress, active, signal }) {
         <Text style={styles.coinPrice}>{money(coin.price)}</Text>
         <Text
           style={{
-            color: signal ? signalColor(signal) : (
-              coin.change >= 0 ? COLORS.green : COLORS.red
-            ),
+            color: signal
+              ? signalColor(signal)
+              : coin.change >= 0
+                ? COLORS.green
+                : COLORS.red,
             fontWeight: 'bold'
           }}
         >
@@ -149,23 +169,30 @@ export default function App() {
   const [coins, setCoins] = useState([]);
   const [selected, setSelected] = useState(null);
   const [search, setSearch] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
+
   const [error, setError] = useState('');
   const [analysis, setAnalysis] = useState(null);
+
   const [scanResults, setScanResults] = useState([]);
   const [history, setHistory] = useState([]);
+
   const [scanProgress, setScanProgress] = useState({
     done: 0,
     total: 0,
     failed: 0
   });
+
   const [activeTab, setActiveTab] = useState('SCANNER');
 
   const visibleCoins = useMemo(() => {
     const query = search.trim().toUpperCase();
+
     if (!query) return coins;
+
     return coins.filter(
       coin =>
         coin.symbol?.toUpperCase().includes(query) ||
@@ -173,32 +200,51 @@ export default function App() {
     );
   }, [coins, search]);
 
-  const buySignals = scanResults.filter(
-    item => item.signal === 'STRONG BUY' || item.signal === 'BUY WATCH'
+  const buySignals = useMemo(
+    () =>
+      scanResults.filter(
+        item =>
+          item.signal === 'STRONG BUY' ||
+          item.signal === 'BUY WATCH'
+      ),
+    [scanResults]
   );
 
-  const sellSignals = scanResults.filter(
-    item => item.signal === 'SELL / EXIT'
+  const sellSignals = useMemo(
+    () => scanResults.filter(item => item.signal === 'SELL / EXIT'),
+    [scanResults]
   );
 
   async function refreshMarket() {
+    if (loading || scanning) return;
+
     setLoading(true);
     setError('');
 
     try {
       const data = await getMarketData();
 
+      if (!Array.isArray(data) || data.length === 0) {
+        throw new Error('Market se coin list nahi mili.');
+      }
+
       setCoins(data);
+
       setSelected(current => {
         if (current && data.some(item => item.symbol === current.symbol)) {
           return data.find(item => item.symbol === current.symbol);
         }
+
         return data[0] || null;
       });
 
       setAnalysis(null);
       setScanResults([]);
-      setScanProgress({ done: 0, total: 0, failed: 0 });
+      setScanProgress({
+        done: 0,
+        total: 0,
+        failed: 0
+      });
     } catch (e) {
       setError(e.message || 'Market data load nahi hua.');
     } finally {
@@ -212,12 +258,15 @@ export default function App() {
       return;
     }
 
+    if (analysisLoading || scanning) return;
+
     setAnalysisLoading(true);
     setError('');
 
     try {
-      const candleData = await getAllTimeframeCandles(coin.symbol, 'SPOT');
-      const result = analyzeMultipleTimeframes(candleData, 'SPOT');
+      const candleData = await getAllTimeframeCandles(coin.symbol);
+
+      const result = analyzeMultipleTimeframes(candleData);
       const signal = classifySignal(result);
 
       const completeResult = {
@@ -249,7 +298,7 @@ export default function App() {
   }
 
   async function scanMarket() {
-    if (!coins.length || scanning) return;
+    if (!coins.length || scanning || loading || analysisLoading) return;
 
     setScanning(true);
     setError('');
@@ -260,7 +309,11 @@ export default function App() {
     let done = 0;
     let failed = 0;
 
-    setScanProgress({ done: 0, total, failed: 0 });
+    setScanProgress({
+      done: 0,
+      total,
+      failed: 0
+    });
 
     async function worker() {
       while (true) {
@@ -272,12 +325,8 @@ export default function App() {
         const coin = coins[index];
 
         try {
-          const candleData = await getAllTimeframeCandles(
-            coin.symbol,
-            'SPOT'
-          );
-
-          const result = analyzeMultipleTimeframes(candleData, 'SPOT');
+          const candleData = await getAllTimeframeCandles(coin.symbol);
+          const result = analyzeMultipleTimeframes(candleData);
           const signal = classifySignal(result);
 
           const item = {
@@ -302,16 +351,17 @@ export default function App() {
               item
             ];
 
-            return updated.sort((a, b) => {
-              const priority = {
-                'STRONG BUY': 4,
-                'BUY WATCH': 3,
-                'SELL / EXIT': 2,
-                WAIT: 1
-              };
+            const priority = {
+              'STRONG BUY': 4,
+              'BUY WATCH': 3,
+              'SELL / EXIT': 2,
+              WAIT: 1
+            };
 
+            return updated.sort((a, b) => {
               return (
-                (priority[b.signal] || 0) - (priority[a.signal] || 0) ||
+                (priority[b.signal] || 0) -
+                  (priority[a.signal] || 0) ||
                 b.score - a.score
               );
             });
@@ -334,20 +384,31 @@ export default function App() {
           failed += 1;
         } finally {
           done += 1;
-          setScanProgress({ done, total, failed });
+
+          setScanProgress({
+            done,
+            total,
+            failed
+          });
         }
       }
     }
 
     try {
+      // Two workers reduce simultaneous API requests.
       await Promise.all([
-        worker(),
         worker(),
         worker()
       ]);
 
       if (done === 0 || failed === total) {
-        setError('Candle data nahi mil paya. Network ya API baad mein retry karo.');
+        setError(
+          'Candle data nahi mil paya. Network ya API baad mein retry karo.'
+        );
+      } else if (failed > 0) {
+        setError(
+          `${failed} coins ka candle data nahi mila. Baaki coins analyze hue.`
+        );
       }
     } finally {
       setScanning(false);
@@ -388,9 +449,7 @@ export default function App() {
           </TouchableOpacity>
         </View>
 
-        {error ? (
-          <Text style={styles.errorText}>{error}</Text>
-        ) : null}
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         <View style={styles.tabRow}>
           {['SCANNER', 'BUY', 'SELL', 'HISTORY'].map(tab => (
@@ -418,7 +477,7 @@ export default function App() {
           <>
             <Section title="MARKET SCANNER">
               <Text style={styles.smallText}>
-                All loaded Spot pairs will be checked using five timeframes.
+                Loaded Spot pairs ko five timeframes par analyze kiya jayega.
               </Text>
 
               <TouchableOpacity
@@ -443,29 +502,51 @@ export default function App() {
                 </View>
               ) : null}
 
-              <InfoRow label="BUY signals" value={buySignals.length} color={COLORS.green} />
-              <InfoRow label="SELL signals" value={sellSignals.length} color={COLORS.red} />
-              <InfoRow label="Coins checked" value={scanProgress.done} />
+              <InfoRow
+                label="BUY signals"
+                value={buySignals.length}
+                color={COLORS.green}
+              />
+
+              <InfoRow
+                label="SELL signals"
+                value={sellSignals.length}
+                color={COLORS.red}
+              />
+
+              <InfoRow
+                label="Coins checked"
+                value={scanProgress.done}
+              />
             </Section>
 
             <Section title="SELECTED COIN ANALYSIS">
               {selected ? (
                 <>
-                  <Text style={styles.selectedSymbol}>{selected.symbol}</Text>
-                  <Text style={styles.bigPrice}>{money(selected.price)}</Text>
+                  <Text style={styles.selectedSymbol}>
+                    {selected.symbol}
+                  </Text>
+
+                  <Text style={styles.bigPrice}>
+                    {money(selected.price)}
+                  </Text>
 
                   <TouchableOpacity
                     style={styles.primaryButton}
                     onPress={() => runSelectedAnalysis(selected)}
-                    disabled={analysisLoading || scanning}
+                    disabled={analysisLoading || scanning || loading}
                   >
                     <Text style={styles.primaryButtonText}>
-                      {analysisLoading ? 'ANALYZING...' : 'ANALYZE SELECTED COIN'}
+                      {analysisLoading
+                        ? 'ANALYZING...'
+                        : 'ANALYZE SELECTED COIN'}
                     </Text>
                   </TouchableOpacity>
                 </>
               ) : (
-                <Text style={styles.muted}>Market list load ho rahi hai.</Text>
+                <Text style={styles.muted}>
+                  Market list load ho rahi hai.
+                </Text>
               )}
             </Section>
 
@@ -474,18 +555,56 @@ export default function App() {
                 <Text style={[styles.signalTitle, { color: currentColor }]}>
                   {currentSignal}
                 </Text>
-                <Text style={styles.bodyText}>{analysis.message}</Text>
+
+                <Text style={styles.bodyText}>
+                  {analysis.message || 'Multi-timeframe analysis complete.'}
+                </Text>
+
                 <InfoRow label="Coin" value={analysis.symbol} />
                 <InfoRow label="Market" value="SPOT" />
-                <InfoRow label="Prediction horizon" value="15–30 minutes" />
-                <InfoRow label="Signal score" value={analysis.score ?? '--'} />
-                <InfoRow label="Current price" value={money(analysis.currentPrice)} />
+                <InfoRow
+                  label="Prediction horizon"
+                  value="15–30 minutes"
+                />
+                <InfoRow
+                  label="Signal score"
+                  value={analysis.score ?? '--'}
+                />
+                <InfoRow
+                  label="Current price"
+                  value={money(analysis.currentPrice)}
+                />
                 <InfoRow label="Entry" value={money(analysis.entry)} />
-                <InfoRow label="Stop Loss" value={money(analysis.stopLoss)} color={COLORS.red} />
-                <InfoRow label="Target 1" value={money(analysis.target1)} color={COLORS.green} />
-                <InfoRow label="Target 2" value={money(analysis.target2)} color={COLORS.green} />
+                <InfoRow
+                  label="Stop Loss"
+                  value={money(analysis.stopLoss)}
+                  color={COLORS.red}
+                />
+                <InfoRow
+                  label="Target 1"
+                  value={money(analysis.target1)}
+                  color={COLORS.green}
+                />
+                <InfoRow
+                  label="Target 2"
+                  value={money(analysis.target2)}
+                  color={COLORS.green}
+                />
+
+                {analysis.reasons?.length ? (
+                  <View style={{ marginTop: 10 }}>
+                    <Text style={styles.sectionTitle}>SIGNAL REASONS</Text>
+                    {analysis.reasons.map((reason, index) => (
+                      <Text key={index} style={styles.smallText}>
+                        • {String(reason)}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+
                 <Text style={styles.warningText}>
-                  {analysis.riskWarning || 'Signals are estimates, not guaranteed predictions.'}
+                  {analysis.riskWarning ||
+                    'Signals are estimates, not guaranteed predictions.'}
                 </Text>
               </Section>
             ) : null}
@@ -508,7 +627,8 @@ export default function App() {
                 ))
               ) : (
                 <Text style={styles.muted}>
-                  Selected coin ko analyze karne ke baad timeframe trends yahan dikhenge.
+                  Selected coin ko analyze karne ke baad timeframe trends
+                  yahan dikhenge.
                 </Text>
               )}
             </Section>
@@ -516,16 +636,35 @@ export default function App() {
             <Section title="ENTRY & EXIT PLAN">
               {analysis ? (
                 <>
-                  <InfoRow label="Entry price" value={money(analysis.entry)} />
-                  <InfoRow label="Stop loss" value={money(analysis.stopLoss)} color={COLORS.red} />
-                  <InfoRow label="Target 1" value={money(analysis.target1)} color={COLORS.green} />
-                  <InfoRow label="Target 2" value={money(analysis.target2)} color={COLORS.green} />
+                  <InfoRow
+                    label="Entry price"
+                    value={money(analysis.entry)}
+                  />
+                  <InfoRow
+                    label="Stop loss"
+                    value={money(analysis.stopLoss)}
+                    color={COLORS.red}
+                  />
+                  <InfoRow
+                    label="Target 1"
+                    value={money(analysis.target1)}
+                    color={COLORS.green}
+                  />
+                  <InfoRow
+                    label="Target 2"
+                    value={money(analysis.target2)}
+                    color={COLORS.green}
+                  />
+
                   <Text style={styles.smallText}>
-                    Entry aur targets indicator output par based hain. Order automatically place nahi hota.
+                    Entry aur targets indicator output par based hain.
+                    Order automatically place nahi hota.
                   </Text>
                 </>
               ) : (
-                <Text style={styles.muted}>Analysis ke baad entry aur exit plan dikhega.</Text>
+                <Text style={styles.muted}>
+                  Analysis ke baad entry aur exit plan dikhega.
+                </Text>
               )}
             </Section>
           </>
@@ -533,67 +672,93 @@ export default function App() {
 
         {activeTab === 'BUY' ? (
           <Section title="BUY SIGNALS">
-            {buySignals.length ? buySignals.map(item => (
-              <CoinRow
-                key={item.symbol}
-                coin={item}
-                signal={item.signal}
-                active={selected?.symbol === item.symbol}
-                onPress={() => {
-                  const coin = coins.find(row => row.symbol === item.symbol);
-                  if (coin) {
-                    setSelected(coin);
-                    setActiveTab('SCANNER');
-                    runSelectedAnalysis(coin);
-                  }
-                }}
-              />
-            )) : (
-              <Text style={styles.muted}>Abhi koi confirmed BUY watch signal nahi mila.</Text>
+            {buySignals.length ? (
+              buySignals.map(item => (
+                <CoinRow
+                  key={item.symbol}
+                  coin={item}
+                  signal={item.signal}
+                  active={selected?.symbol === item.symbol}
+                  onPress={() => {
+                    const coin = coins.find(
+                      row => row.symbol === item.symbol
+                    );
+
+                    if (coin) {
+                      setSelected(coin);
+                      setActiveTab('SCANNER');
+                      runSelectedAnalysis(coin);
+                    }
+                  }}
+                />
+              ))
+            ) : (
+              <Text style={styles.muted}>
+                Abhi koi BUY watch signal nahi mila. Pehle market scan chalao.
+              </Text>
             )}
           </Section>
         ) : null}
 
         {activeTab === 'SELL' ? (
           <Section title="SELL / EXIT SIGNALS">
-            {sellSignals.length ? sellSignals.map(item => (
-              <CoinRow
-                key={item.symbol}
-                coin={item}
-                signal={item.signal}
-                active={selected?.symbol === item.symbol}
-                onPress={() => {
-                  const coin = coins.find(row => row.symbol === item.symbol);
-                  if (coin) {
-                    setSelected(coin);
-                    setActiveTab('SCANNER');
-                    runSelectedAnalysis(coin);
-                  }
-                }}
-              />
-            )) : (
-              <Text style={styles.muted}>Abhi koi SELL / EXIT signal nahi mila.</Text>
+            {sellSignals.length ? (
+              sellSignals.map(item => (
+                <CoinRow
+                  key={item.symbol}
+                  coin={item}
+                  signal={item.signal}
+                  active={selected?.symbol === item.symbol}
+                  onPress={() => {
+                    const coin = coins.find(
+                      row => row.symbol === item.symbol
+                    );
+
+                    if (coin) {
+                      setSelected(coin);
+                      setActiveTab('SCANNER');
+                      runSelectedAnalysis(coin);
+                    }
+                  }}
+                />
+              ))
+            ) : (
+              <Text style={styles.muted}>
+                Abhi koi SELL / EXIT signal nahi mila.
+              </Text>
             )}
           </Section>
         ) : null}
 
         {activeTab === 'HISTORY' ? (
           <Section title="SIGNAL HISTORY">
-            {history.length ? history.map(item => (
-              <View key={item.id} style={styles.historyRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.coinName}>{item.symbol}</Text>
-                  <Text style={styles.smallText}>{item.time}</Text>
+            {history.length ? (
+              history.map(item => (
+                <View key={item.id} style={styles.historyRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.coinName}>{item.symbol}</Text>
+                    <Text style={styles.smallText}>{item.time}</Text>
+                  </View>
+
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text
+                      style={{
+                        color: signalColor(item.signal),
+                        fontWeight: 'bold'
+                      }}
+                    >
+                      {item.signal}
+                    </Text>
+                    <Text style={styles.smallText}>
+                      Price: {money(item.price)}
+                    </Text>
+                  </View>
                 </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={{ color: signalColor(item.signal), fontWeight: 'bold' }}>
-                    {item.signal}
-                  </Text>
-                  <Text style={styles.smallText}>Price: {money(item.price)}</Text>
-                </View>
-              </View>
-            )) : (
-              <Text style={styles.muted}>Abhi signal history empty hai. Scan ya analysis chalao.</Text>
+              ))
+            ) : (
+              <Text style={styles.muted}>
+                Abhi signal history empty hai. Scan ya analysis chalao.
+              </Text>
             )}
           </Section>
         ) : null}
@@ -632,8 +797,9 @@ export default function App() {
           )}
 
           <Text style={styles.smallText}>
-            Showing {Math.min(visibleCoins.length, 100)} of {visibleCoins.length} matching pairs.
-            Scanner processes the full loaded pair list.
+            Showing {Math.min(visibleCoins.length, 100)} of{' '}
+            {visibleCoins.length} matching pairs. Scanner processes the
+            loaded pair list.
           </Text>
         </Section>
 
