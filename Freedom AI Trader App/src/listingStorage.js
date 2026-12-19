@@ -8,9 +8,12 @@ export async function checkAndSaveNewListings() {
   try {
     const savedData = await AsyncStorage.getItem(STORAGE_KEY);
 
-    const previousSymbols = savedData
-      ? JSON.parse(savedData)
-      : [];
+    let previousSymbols = [];
+
+    if (savedData) {
+      const parsed = JSON.parse(savedData);
+      previousSymbols = Array.isArray(parsed) ? parsed : [];
+    }
 
     const result = await getNewListings(previousSymbols);
 
@@ -34,7 +37,7 @@ export async function checkAndSaveNewListings() {
       baselineRequired: false,
       newListings: [],
       currentSymbols: [],
-      error: error.message || 'Unable to check new listings'
+      error: error?.message || 'Unable to check new listings'
     };
   }
 }
