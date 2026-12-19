@@ -90,11 +90,10 @@ async function fetchFromBinance(baseUrl) {
     })
     .map(t => {
       const symbol = t.symbol;
-      const name = symbol.replace(/USDT$/, '');
 
       return {
         symbol,
-        name,
+        name: symbol.replace(/USDT$/, ''),
         price: Number(t.lastPrice),
         change: Number(t.priceChangePercent),
         volume: Number(t.quoteVolume),
@@ -111,8 +110,7 @@ async function fetchFromBinance(baseUrl) {
       Number.isFinite(c.volume) &&
       c.volume > 0 &&
       Number.isFinite(c.change)
-    )
-    .sort((a, b) => b.volume - a.volume);
+    );
 
   if (!coins.length) {
     throw new Error('No eligible Spot coins found');
@@ -165,8 +163,6 @@ export function getScannerCandidates(coins) {
   const sortVolume = list =>
     [...list].sort((a, b) => b.volume - a.volume);
 
-  // Include meme and priority coins instead of allowing
-  // high-volume altcoins to occupy the entire shortlist.
   const combined = [
     ...sortVolume(priority),
     ...sortVolume(memes),
@@ -183,5 +179,5 @@ export function getScannerCandidates(coins) {
     }
   }
 
-  return unique.slice(0, 80);
+  return unique.slice(0, 10);
 }
