@@ -4,15 +4,25 @@ import { analyzeCandles } from './indicators';
 export const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h'];
 
 function getTrend(result) {
-  if (!result || result.signal === 'WAIT') {
-    return 'INSUFFICIENT DATA';
-  }
+  if (!result) return 'INSUFFICIENT DATA';
 
-  if (result.ema7 > result.ema30 && result.price > result.ema200) {
+  if (
+    Number.isFinite(result.ema7) &&
+    Number.isFinite(result.ema30) &&
+    Number.isFinite(result.ema200) &&
+    result.ema7 > result.ema30 &&
+    result.price > result.ema200
+  ) {
     return 'BULLISH';
   }
 
-  if (result.ema7 < result.ema30 && result.price < result.ema200) {
+  if (
+    Number.isFinite(result.ema7) &&
+    Number.isFinite(result.ema30) &&
+    Number.isFinite(result.ema200) &&
+    result.ema7 < result.ema30 &&
+    result.price < result.ema200
+  ) {
     return 'BEARISH';
   }
 
@@ -32,61 +42,13 @@ function averageScore(results) {
 }
 
 function getReasons(results, trends) {
-  const reasons = [];
-
-  for (const timeframe of TIMEFRAMES) {
-    const result = results[timeframe];
-
-    if (!result) {
-      reasons.push(`${timeframe}: candle data missing`);
-      continue;
+  return TIMEFRAMES.map(timeframe => {
+    if (!results[timeframe]) {
+      return `${timeframe}: candle data missing`;
     }
 
-    if (trends[timeframe] === 'BULLISH') {
-      reasons.push(`${timeframe}: bullish trend`);
-    } else if (trends[timeframe] === 'BEARISH') {
-      reasons.push(`${timeframe}: bearish trend`);
-    } else if (trends[timeframe] === 'SIDEWAYS') {
-      reasons.push(`${timeframe}: sideways trend`);
-    } else {
-      reasons.push(`${timeframe}: insufficient data`);
-    }
-  }
-
-  return reasons;
-}
-
-function getWaitReason(results, trends, score) {
-  const reasons = [];
-
-  if (score < 70) {
-    reasons.push('Overall score below 70');
-  }
-
-  if (trends['1m'] !== 'BULLISH') {
-    reasons.push('1m bullish confirmation missing');
-  }
-
-  if (trends['5m'] !== 'BULLISH') {
-    reasons.push('5m bullish confirmation missing');
-  }
-
-  if (trends['15m'] !== 'BULLISH') {
-    reasons.push('15m trend not confirmed');
-  }
-
-  if (trends['1h'] === 'BEARISH' || trends['4h'] === 'BEARISH') {
-    reasons.push('Higher timeframe bearish pressure');
-  }
-
-  if (
-    results['1m']?.signal !== 'BUY' ||
-    results['5m']?.signal !== 'BUY'
-  ) {
-    reasons.push('Short-term BUY signal not confirmed');
-  }
-
-  return reasons.length ? reasons : ['Waiting for stronger confirmation'];
+    return `${timeframe}: ${trends[timeframe]}`;
+  });
 }
 
 export function analyzeMultipleTimeframes(candlesByTimeframe) {
@@ -116,9 +78,7 @@ export function analyzeMultipleTimeframes(candlesByTimeframe) {
 
   const shortBullish =
     trends['1m'] === 'BULLISH' &&
-    trends['5m'] === 'BULLISH' &&
-    results['1m']?.signal === 'BUY' &&
-    results['5m']?.signal === 'BUY';
+    trends['5m'] === 'BULLISH';
 
   const mediumBullish =
     trends['15m'] === 'BULLISH';
@@ -129,33 +89,39 @@ export function analyzeMultipleTimeframes(candlesByTimeframe) {
     trends['1h'] !== 'INSUFFICIENT DATA' &&
     trends['4h'] !== 'INSUFFICIENT DATA';
 
+  const allDataAvailable = validResults.length === 5;
+
   const strongBuy =
+    allDataAvailable &&
     shortBullish &&
     mediumBullish &&
     higherNotBearish &&
-    score >= 70 &&
-    validResults.length === 5;
+    score >= 70;
 
   const earlyWatch =
+    allDataAvailable &&
     !strongBuy &&
     shortBullish &&
     mediumBullish &&
     higherNotBearish &&
     score >= 55;
 
-  const higherBearish =
-    trends['1h'] === 'BEARISH' &&
-    trends['4h'] === 'BEARISH';
-
   const shortBearish =
     trends['1m'] === 'BEARISH' &&
     trends['5m'] === 'BEARISH';
 
-  const sellSignal = higherBearish || shortBearish;
+  const higherBearish =
+    trends['1h'] === 'BEARISH' &&
+    trends['4h'] === 'BEARISH';
+
+  const strongSell =
+    allDataAvailable &&
+    (shortBearish || higherBearish) &&
+    score >= 60;
 
   const signal = strongBuy
     ? 'BUY'
-    : sellSignal
+    : strongSell
       ? 'SELL'
       : 'WAIT';
 
@@ -168,12 +134,34 @@ export function analyzeMultipleTimeframes(candlesByTimeframe) {
   const target1 = atr > 0 ? price + atr * 2 : 0;
   const target2 = atr > 0 ? price + atr * 3 : 0;
 
-  const waitReasons = getWaitReason(results, trends, score);
+  let pumpPotential = 'NONE';
+
+  if (earlyWatch || strongBuy) {
+    pumpPotential = score >= 80
+      ? 'HIGH POTENTIAL'
+      : 'EARLY PUMP SETUP';
+  }
+
+  const sellReasons = [];
+
+  if (shortBearish) {
+    sellReasons.push('1m and 5m bearish trend');
+  }
+
+  if (higherBearish) {
+    sellReasons.push('1h and 4h bearish trend');
+  }
+
+  if (trends['15m'] === 'BEARISH') {
+    sellReasons.push('15m bearish pressure');
+  }
 
   return {
     signal,
     strongBuy,
+    strongSell,
     earlyWatch,
+    pumpPotential,
     score,
     price,
     entry,
@@ -184,7 +172,7 @@ export function analyzeMultipleTimeframes(candlesByTimeframe) {
     results,
     trends,
     reasons: getReasons(results, trends),
-    waitReasons,
+    sellReasons,
     validTimeframes: validResults.length,
     totalTimeframes: TIMEFRAMES.length
   };
