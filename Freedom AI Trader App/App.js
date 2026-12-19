@@ -1,6 +1,6 @@
-
+import NewListings from './src/NewListings';
 import React, { useEffect, useMemo, useState } from 'react';
-
+import NewListings from './src/NewListings';
 import {
   ActivityIndicator,
   Modal,
@@ -12,17 +12,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-
+import NewListings from './src/NewListings';
 import {
   getMarketData,
   getScannerCandidates,
 } from './src/market';
-
+import NewListings from './src/NewListings';
 import {
   getAllTimeframeCandles,
   TIMEFRAMES,
 } from './src/candles';
-
+import NewListings from './src/NewListings';
 import {
   analyzeMultipleTimeframes,
 } from './src/multiTimeframe';
