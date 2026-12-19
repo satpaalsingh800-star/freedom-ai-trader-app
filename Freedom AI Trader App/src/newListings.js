@@ -7,9 +7,7 @@ const STABLECOINS = new Set([
   'USDP', 'DAI', 'USDE', 'UST', 'USTC'
 ]);
 
-const LEVERAGED_SUFFIXES = [
-  'UP', 'DOWN', 'BULL', 'BEAR'
-];
+const LEVERAGED_SUFFIXES = ['UP', 'DOWN', 'BULL', 'BEAR'];
 
 const MEMECOINS = new Set([
   'DOGE', 'SHIB', 'PEPE', 'FLOKI', 'BONK',
@@ -26,19 +24,15 @@ function isValidSpotSymbol(item) {
   if (!item || item.status !== 'TRADING') return false;
   if (item.quoteAsset !== 'USDT') return false;
   if (!item.baseAsset || STABLECOINS.has(item.baseAsset)) return false;
-
   if (item.isSpotTradingAllowed === false) return false;
 
   const base = item.baseAsset.toUpperCase();
 
-  if (
-    LEVERAGED_SUFFIXES.some((suffix) => base.endsWith(suffix)) &&
-    base.length > suffix.length
-  ) {
-    return false;
-  }
+  const isLeveraged = LEVERAGED_SUFFIXES.some(
+    suffix => base.endsWith(suffix) && base.length > suffix.length
+  );
 
-  return true;
+  return !isLeveraged;
 }
 
 function getCategory(baseAsset) {
@@ -71,9 +65,6 @@ function normalizeTicker(ticker) {
   };
 }
 
-/**
- * Fetch all currently trading Binance Spot USDT pairs.
- */
 export async function getBinanceSpotSymbols() {
   const data = await fetchJson(EXCHANGE_INFO_URL);
 
@@ -83,7 +74,7 @@ export async function getBinanceSpotSymbols() {
 
   return data.symbols
     .filter(isValidSpotSymbol)
-    .map((item) => ({
+    .map(item => ({
       symbol: item.symbol,
       baseAsset: item.baseAsset,
       quoteAsset: item.quoteAsset,
@@ -93,20 +84,9 @@ export async function getBinanceSpotSymbols() {
     }));
 }
 
-/**
- * Compare current Binance pairs with a previously saved baseline.
- *
- * First call:
- * Pass [] or no argument. This creates a baseline and intentionally
- * returns no new listings, preventing all existing coins from appearing new.
- *
- * Later calls:
- * Pass the previous result's currentSymbols array.
- */
 export async function getNewListings(previousSymbols = []) {
   const currentCoins = await getBinanceSpotSymbols();
-
-  const currentSymbols = currentCoins.map((coin) => coin.symbol);
+  const currentSymbols = currentCoins.map(coin => coin.symbol);
 
   const hasBaseline =
     Array.isArray(previousSymbols) && previousSymbols.length > 0;
@@ -123,7 +103,7 @@ export async function getNewListings(previousSymbols = []) {
   const previousSet = new Set(previousSymbols);
 
   const newlyDetected = currentCoins.filter(
-    (coin) => !previousSet.has(coin.symbol)
+    coin => !previousSet.has(coin.symbol)
   );
 
   if (newlyDetected.length === 0) {
@@ -142,25 +122,27 @@ export async function getNewListings(previousSymbols = []) {
   }
 
   const tickerMap = new Map(
-    tickers.map((ticker) => [ticker.symbol, ticker])
+    tickers.map(ticker => [ticker.symbol, ticker])
   );
 
   const detectedAt = new Date().toISOString();
 
-  const newListings = newlyDetected.map((coin) => {
+  const newListings = newlyDetected.map(coin => {
     const ticker = tickerMap.get(coin.symbol);
-    const market = ticker ? normalizeTicker(ticker) : null;
+    const market = ticker
+      ? normalizeTicker(ticker)
+      : {
+          price: 0,
+          change: 0,
+          volume: 0,
+          high: 0,
+          low: 0,
+          open: 0
+        };
 
     return {
       ...coin,
-      ...(market || {
-        price: 0,
-        change: 0,
-        volume: 0,
-        high: 0,
-        low: 0,
-        open: 0
-      }),
+      ...market,
       detectedAt,
       listingDate: null,
       listingStatus: 'TRADING',
@@ -175,4 +157,3 @@ export async function getNewListings(previousSymbols = []) {
     newListings
   };
 }
-
