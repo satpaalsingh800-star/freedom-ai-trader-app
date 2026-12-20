@@ -1,6 +1,5 @@
-import NewListings from './src/NewListings';
+
 import React, { useEffect, useMemo, useState } from 'react';
-import NewListings from './src/NewListings';
 import {
   ActivityIndicator,
   Modal,
@@ -12,17 +11,19 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+
 import NewListings from './src/NewListings';
+
 import {
   getMarketData,
   getScannerCandidates,
 } from './src/market';
-import NewListings from './src/NewListings';
+
 import {
   getAllTimeframeCandles,
   TIMEFRAMES,
 } from './src/candles';
-import NewListings from './src/NewListings';
+
 import {
   analyzeMultipleTimeframes,
 } from './src/multiTimeframe';
@@ -72,7 +73,12 @@ function getDisplaySignal(result) {
   return result.signal || 'WAIT';
 }
 
-function Button({ title, onPress, color = COLORS.blue, disabled = false }) {
+function Button({
+  title,
+  onPress,
+  color = COLORS.blue,
+  disabled = false,
+}) {
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -299,7 +305,10 @@ export default function App() {
     }
   }
 
-  async function loadSelectedCoin(coin, selectedTimeframe = timeframe) {
+  async function loadSelectedCoin(
+    coin,
+    selectedTimeframe = timeframe
+  ) {
     if (!coin) return;
 
     try {
@@ -555,7 +564,9 @@ export default function App() {
         <View style={styles.header}>
           <View>
             <Text style={styles.logo}>FREEDOM AI</Text>
-            <Text style={styles.subtitle}>TRADER · SPOT SCANNER</Text>
+            <Text style={styles.subtitle}>
+              TRADER · SPOT SCANNER
+            </Text>
           </View>
 
           <TouchableOpacity
@@ -587,8 +598,15 @@ export default function App() {
           </View>
 
           <View style={styles.statsRow}>
-            <Stat title="Market Coins" value={formatNumber(coins.length)} />
-            <Stat title="Scanner Limit" value="10" color={COLORS.yellow} />
+            <Stat
+              title="Market Coins"
+              value={formatNumber(coins.length)}
+            />
+            <Stat
+              title="Scanner Limit"
+              value="10"
+              color={COLORS.yellow}
+            />
             <Stat title="Timeframes" value="5" />
           </View>
 
@@ -596,6 +614,9 @@ export default function App() {
             <Text style={styles.errorText}>{marketError}</Text>
           ) : null}
         </Card>
+
+        {/* BINANCE NEW LISTINGS */}
+        <NewListings />
 
         <Card>
           <SectionTitle
@@ -623,7 +644,11 @@ export default function App() {
           <Button
             title={scanning ? 'SCANNING...' : 'START SCANNING'}
             onPress={scanMarket}
-            disabled={scanning || loading || coins.length === 0}
+            disabled={
+              scanning ||
+              loading ||
+              coins.length === 0
+            }
             color={COLORS.green}
           />
 
@@ -761,7 +786,9 @@ export default function App() {
                   {formatPrice(coin.price)}
                 </Text>
                 <Text style={{
-                  color: coin.change >= 0 ? COLORS.green : COLORS.red,
+                  color: coin.change >= 0
+                    ? COLORS.green
+                    : COLORS.red,
                 }}>
                   {Number(coin.change || 0).toFixed(2)}%
                 </Text>
@@ -780,10 +807,17 @@ export default function App() {
               </Text>
 
               <Text style={styles.bigPrice}>
-                {formatPrice(selectedData?.price || selectedCoin.price)}
+                {formatPrice(
+                  selectedData?.price || selectedCoin.price
+                )}
               </Text>
 
-              <Text style={[styles.signalText, { color: signalColor }]}>
+              <Text
+                style={[
+                  styles.signalText,
+                  { color: signalColor },
+                ]}
+              >
                 {selectedSignal}
               </Text>
 
@@ -808,10 +842,13 @@ export default function App() {
                     onPress={() => changeTimeframe(tf)}
                     style={[
                       styles.timeframeButton,
-                      timeframe === tf && styles.activeTimeframe,
+                      timeframe === tf &&
+                        styles.activeTimeframe,
                     ]}
                   >
-                    <Text style={styles.timeframeText}>{tf}</Text>
+                    <Text style={styles.timeframeText}>
+                      {tf}
+                    </Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -821,16 +858,20 @@ export default function App() {
               <View style={styles.statsRow}>
                 <Stat
                   title="Entry"
-                  value={selectedData?.entry
-                    ? formatPrice(selectedData.entry)
-                    : '--'}
+                  value={
+                    selectedData?.entry
+                      ? formatPrice(selectedData.entry)
+                      : '--'
+                  }
                   color={COLORS.green}
                 />
                 <Stat
                   title="Stop Loss"
-                  value={selectedData?.stopLoss
-                    ? formatPrice(selectedData.stopLoss)
-                    : '--'}
+                  value={
+                    selectedData?.stopLoss
+                      ? formatPrice(selectedData.stopLoss)
+                      : '--'
+                  }
                   color={COLORS.red}
                 />
               </View>
@@ -838,16 +879,20 @@ export default function App() {
               <View style={styles.statsRow}>
                 <Stat
                   title="Target 1"
-                  value={selectedData?.target1
-                    ? formatPrice(selectedData.target1)
-                    : '--'}
+                  value={
+                    selectedData?.target1
+                      ? formatPrice(selectedData.target1)
+                      : '--'
+                  }
                   color={COLORS.green}
                 />
                 <Stat
                   title="Target 2"
-                  value={selectedData?.target2
-                    ? formatPrice(selectedData.target2)
-                    : '--'}
+                  value={
+                    selectedData?.target2
+                      ? formatPrice(selectedData.target2)
+                      : '--'
+                  }
                   color={COLORS.green}
                 />
               </View>
@@ -855,7 +900,8 @@ export default function App() {
               <SectionTitle title="TIMEFRAME CONFIRMATION" />
 
               {TIMEFRAMES.map(tf => {
-                const trend = selectedData?.trends?.[tf] || 'WAIT';
+                const trend =
+                  selectedData?.trends?.[tf] || 'WAIT';
 
                 const color =
                   trend === 'BULLISH' ? COLORS.green :
@@ -863,9 +909,15 @@ export default function App() {
                   COLORS.yellow;
 
                 return (
-                  <View key={tf} style={styles.trendRow}>
+                  <View
+                    key={tf}
+                    style={styles.trendRow}
+                  >
                     <Text style={styles.coinName}>{tf}</Text>
-                    <Text style={{ color, fontWeight: 'bold' }}>
+                    <Text style={{
+                      color,
+                      fontWeight: 'bold',
+                    }}>
                       {trend}
                     </Text>
                   </View>
@@ -898,12 +950,19 @@ export default function App() {
                 style={styles.historyRow}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.coinName}>{item.name}</Text>
-                  <Text style={styles.muted}>{item.time}</Text>
+                  <Text style={styles.coinName}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.muted}>
+                    {item.time}
+                  </Text>
                 </View>
 
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={{ color: COLORS.green, fontWeight: 'bold' }}>
+                  <Text style={{
+                    color: COLORS.green,
+                    fontWeight: 'bold',
+                  }}>
                     {item.signal}
                   </Text>
                   <Text style={styles.muted}>
@@ -934,9 +993,13 @@ export default function App() {
         <View style={styles.modalBackground}>
           <View style={styles.walletModal}>
             <View style={styles.rowBetween}>
-              <Text style={styles.sectionTitle}>MY WALLET</Text>
+              <Text style={styles.sectionTitle}>
+                MY WALLET
+              </Text>
 
-              <TouchableOpacity onPress={() => setWalletOpen(false)}>
+              <TouchableOpacity
+                onPress={() => setWalletOpen(false)}
+              >
                 <Text style={styles.closeText}>CLOSE ✕</Text>
               </TouchableOpacity>
             </View>
@@ -948,10 +1011,13 @@ export default function App() {
                   onPress={() => setWalletTab(tab)}
                   style={[
                     styles.walletTab,
-                    walletTab === tab && styles.walletTabActive,
+                    walletTab === tab &&
+                      styles.walletTabActive,
                   ]}
                 >
-                  <Text style={styles.walletTabText}>{tab}</Text>
+                  <Text style={styles.walletTabText}>
+                    {tab}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
