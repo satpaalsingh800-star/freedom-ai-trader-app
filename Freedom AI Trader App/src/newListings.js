@@ -1,13 +1,18 @@
 
-const EXCHANGE_INFO_URL = 'https://api.binance.com/api/v3/exchangeInfo';
-const TICKER_URL = 'https://api.binance.com/api/v3/ticker/24hr';
+const EXCHANGE_INFO_URL =
+  'https://api.binance.com/api/v3/exchangeInfo';
+
+const TICKER_URL =
+  'https://api.binance.com/api/v3/ticker/24hr';
 
 const STABLECOINS = new Set([
   'USDT', 'USDC', 'BUSD', 'FDUSD', 'TUSD',
   'USDP', 'DAI', 'USDE', 'UST', 'USTC'
 ]);
 
-const LEVERAGED_SUFFIXES = ['UP', 'DOWN', 'BULL', 'BEAR'];
+const LEVERAGED_SUFFIXES = [
+  'UP', 'DOWN', 'BULL', 'BEAR'
+];
 
 const MEMECOINS = new Set([
   'DOGE', 'SHIB', 'PEPE', 'FLOKI', 'BONK',
@@ -22,14 +27,21 @@ const PRIORITY_COINS = new Set([
 
 function isValidSpotSymbol(item) {
   if (!item || item.status !== 'TRADING') return false;
+
   if (item.quoteAsset !== 'USDT') return false;
-  if (!item.baseAsset || STABLECOINS.has(item.baseAsset)) return false;
-  if (item.isSpotTradingAllowed === false) return false;
+
+  if (!item.baseAsset) return false;
 
   const base = item.baseAsset.toUpperCase();
 
+  if (STABLECOINS.has(base)) return false;
+
+  if (item.isSpotTradingAllowed === false) return false;
+
   const isLeveraged = LEVERAGED_SUFFIXES.some(
-    suffix => base.endsWith(suffix) && base.length > suffix.length
+    suffix =>
+      base.endsWith(suffix) &&
+      base.length > suffix.length
   );
 
   return !isLeveraged;
@@ -39,6 +51,7 @@ function getCategory(baseAsset) {
   const base = String(baseAsset || '').toUpperCase();
 
   if (PRIORITY_COINS.has(base)) return 'PRIORITY';
+
   if (MEMECOINS.has(base)) return 'MEMECOIN';
 
   return 'ALTCOIN';
@@ -48,7 +61,9 @@ async function fetchJson(url) {
   const response = await fetch(url);
 
   if (!response.ok) {
-    throw new Error(`Binance API error: ${response.status}`);
+    throw new Error(
+      `Binance API error: ${response.status}`
+    );
   }
 
   return response.json();
@@ -69,7 +84,9 @@ export async function getBinanceSpotSymbols() {
   const data = await fetchJson(EXCHANGE_INFO_URL);
 
   if (!data || !Array.isArray(data.symbols)) {
-    throw new Error('Invalid Binance exchange information');
+    throw new Error(
+      'Invalid Binance exchange information'
+    );
   }
 
   return data.symbols
@@ -86,13 +103,20 @@ export async function getBinanceSpotSymbols() {
 
 export async function getNewListings(previousSymbols = []) {
   const currentCoins = await getBinanceSpotSymbols();
-  const currentSymbols = currentCoins.map(coin => coin.symbol);
 
-  const hasBaseline =
-    Array.isArray(previousSymbols) && previousSymbols.length > 0;
+  const currentSymbols = currentCoins.map(
+    coin => coin.symbol
+  );
 
-  if (!hasBaseline) {
+  const validPreviousSymbols = Array.isArray(previousSymbols)
+    ? previousSymbols.filter(
+        symbol => typeof symbol === 'string'
+      )
+    : [];
+
+  if (validPreviousSymbols.length === 0) {
     return {
+      success: true,
       baselineRequired: true,
       detectedAt: new Date().toISOString(),
       currentSymbols,
@@ -100,7 +124,7 @@ export async function getNewListings(previousSymbols = []) {
     };
   }
 
-  const previousSet = new Set(previousSymbols);
+  const previousSet = new Set(validPreviousSymbols);
 
   const newlyDetected = currentCoins.filter(
     coin => !previousSet.has(coin.symbol)
@@ -108,6 +132,7 @@ export async function getNewListings(previousSymbols = []) {
 
   if (newlyDetected.length === 0) {
     return {
+      success: true,
       baselineRequired: false,
       detectedAt: new Date().toISOString(),
       currentSymbols,
@@ -129,6 +154,7 @@ export async function getNewListings(previousSymbols = []) {
 
   const newListings = newlyDetected.map(coin => {
     const ticker = tickerMap.get(coin.symbol);
+
     const market = ticker
       ? normalizeTicker(ticker)
       : {
@@ -151,6 +177,7 @@ export async function getNewListings(previousSymbols = []) {
   });
 
   return {
+    success: true,
     baselineRequired: false,
     detectedAt,
     currentSymbols,
