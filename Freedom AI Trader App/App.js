@@ -14,6 +14,7 @@ import {
 
 import NewListings from './src/NewListings';
 import Wallet from './src/wallet/Wallet';
+
 import {
   getMarketData,
   getScannerCandidates,
@@ -241,7 +242,6 @@ export default function App() {
   const [marketError, setMarketError] = useState('');
 
   const [walletOpen, setWalletOpen] = useState(false);
-  const [walletTab, setWalletTab] = useState('WALLET');
 
   const scannerCoins = useMemo(() => {
     return getScannerCandidates(coins).slice(0, MAX_SCAN_COINS);
@@ -500,50 +500,6 @@ export default function App() {
     selectedSignal.includes('SELL') ? COLORS.red :
     COLORS.yellow;
 
-  const walletContent = () => {
-    if (walletTab === 'SEND') {
-      return (
-        <View>
-          <Text style={styles.walletHeading}>SEND COINS</Text>
-          <Text style={styles.muted}>
-            Sending feature will be activated after secure wallet
-            integration.
-          </Text>
-          <Text style={styles.walletNotice}>
-            No coins can be sent from this screen yet.
-          </Text>
-        </View>
-      );
-    }
-
-    if (walletTab === 'RECEIVE') {
-      return (
-        <View>
-          <Text style={styles.walletHeading}>RECEIVE COINS</Text>
-          <Text style={styles.muted}>
-            Your receiving address will appear here after wallet
-            creation and network setup.
-          </Text>
-          <Text style={styles.walletNotice}>
-            No receiving address has been generated yet.
-          </Text>
-        </View>
-      );
-    }
-
-    return (
-      <View>
-        <Text style={styles.walletHeading}>MY WALLET</Text>
-        <Text style={styles.muted}>
-          Secure wallet setup is pending.
-        </Text>
-        <Text style={styles.walletNotice}>
-          Your coins are not stored in this app yet.
-        </Text>
-      </View>
-    );
-  };
-
   return (
     <View style={styles.container}>
       <StatusBar
@@ -571,10 +527,7 @@ export default function App() {
 
           <TouchableOpacity
             style={styles.walletButton}
-            onPress={() => {
-              setWalletTab('WALLET');
-              setWalletOpen(true);
-            }}
+            onPress={() => setWalletOpen(true)}
           >
             <Text style={styles.walletButtonText}>WALLET</Text>
           </TouchableOpacity>
@@ -615,7 +568,6 @@ export default function App() {
           ) : null}
         </Card>
 
-        {/* BINANCE NEW LISTINGS */}
         <NewListings />
 
         <Card>
@@ -984,52 +936,30 @@ export default function App() {
         </Text>
       </ScrollView>
 
+      {/* NEW WALLET COMPONENT */}
       <Modal
         visible={walletOpen}
         animationType="slide"
-        transparent
+        presentationStyle="fullScreen"
         onRequestClose={() => setWalletOpen(false)}
       >
-        <View style={styles.modalBackground}>
-          <View style={styles.walletModal}>
-            <View style={styles.rowBetween}>
-              <Text style={styles.sectionTitle}>
-                MY WALLET
+        <View style={{ flex: 1, backgroundColor: '#080808' }}>
+          <View
+            style={{
+              padding: 15,
+              flexDirection: 'row',
+              justifyContent: 'flex-end',
+              backgroundColor: '#080808',
+            }}
+          >
+            <TouchableOpacity onPress={() => setWalletOpen(false)}>
+              <Text style={{ color: '#D4AF37', fontWeight: 'bold' }}>
+                CLOSE ✕
               </Text>
-
-              <TouchableOpacity
-                onPress={() => setWalletOpen(false)}
-              >
-                <Text style={styles.closeText}>CLOSE ✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.walletTabs}>
-              {['WALLET', 'SEND', 'RECEIVE'].map(tab => (
-                <TouchableOpacity
-                  key={tab}
-                  onPress={() => setWalletTab(tab)}
-                  style={[
-                    styles.walletTab,
-                    walletTab === tab &&
-                      styles.walletTabActive,
-                  ]}
-                >
-                  <Text style={styles.walletTabText}>
-                    {tab}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View style={{ paddingVertical: 25 }}>
-              {walletContent()}
-            </View>
-
-            <Text style={styles.footerNote}>
-              Hardware wallet integration is pending.
-            </Text>
+            </TouchableOpacity>
           </View>
+
+          <Wallet />
         </View>
       </Modal>
     </View>
@@ -1333,65 +1263,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
     lineHeight: 16,
-  },
-
-  modalBackground: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.8)',
-    justifyContent: 'flex-end',
-  },
-
-  walletModal: {
-    backgroundColor: COLORS.card,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    minHeight: 340,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-
-  closeText: {
-    color: COLORS.red,
-    fontWeight: 'bold',
-  },
-
-  walletTabs: {
-    flexDirection: 'row',
-    marginTop: 22,
-    backgroundColor: COLORS.background,
-    borderRadius: 9,
-    padding: 4,
-  },
-
-  walletTab: {
-    flex: 1,
-    padding: 11,
-    alignItems: 'center',
-    borderRadius: 7,
-  },
-
-  walletTabActive: {
-    backgroundColor: COLORS.green,
-  },
-
-  walletTabText: {
-    color: COLORS.text,
-    fontWeight: 'bold',
-    fontSize: 11,
-  },
-
-  walletHeading: {
-    color: COLORS.green,
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 12,
-  },
-
-  walletNotice: {
-    color: COLORS.yellow,
-    fontSize: 12,
-    marginTop: 18,
-    lineHeight: 18,
   },
 });
