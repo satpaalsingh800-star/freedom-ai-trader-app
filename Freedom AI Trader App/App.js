@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 
 import NewListings from './src/NewListings';
-
+import Wallet from './src/wallet/Wallet';
 import {
   getMarketData,
   getScannerCandidates,
