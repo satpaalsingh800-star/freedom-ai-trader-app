@@ -97,11 +97,7 @@ function Button({
 }
 
 function Card({ children, style }) {
-  return (
-    <View style={[styles.card, style]}>
-      {children}
-    </View>
-  );
+  return <View style={[styles.card, style]}>{children}</View>;
 }
 
 function SectionTitle({ title, right }) {
@@ -117,9 +113,7 @@ function Stat({ title, value, color = COLORS.text }) {
   return (
     <View style={styles.stat}>
       <Text style={styles.muted}>{title}</Text>
-      <Text style={[styles.statValue, { color }]}>
-        {value}
-      </Text>
+      <Text style={[styles.statValue, { color }]}>{value}</Text>
     </View>
   );
 }
@@ -146,9 +140,7 @@ function CoinRow({ coin, result, onPress }) {
       </View>
 
       <View style={{ alignItems: 'flex-end' }}>
-        <Text style={styles.coinPrice}>
-          {formatPrice(coin.price)}
-        </Text>
+        <Text style={styles.coinPrice}>{formatPrice(coin.price)}</Text>
         <Text style={{ color: signalColor, fontWeight: 'bold' }}>
           {signal}
         </Text>
@@ -194,7 +186,6 @@ function PriceChart({ candles }) {
     <View style={styles.chart}>
       {closes.map((price, index) => {
         const height = 12 + ((price - min) / range) * 105;
-
         const previous = index > 0 ? closes[index - 1] : price;
         const rising = price >= previous;
 
@@ -243,6 +234,7 @@ export default function App() {
 
   const [walletOpen, setWalletOpen] = useState(false);
 
+  // AI scanner ke liye sirf 10 coins.
   const scannerCoins = useMemo(() => {
     return getScannerCandidates(coins).slice(0, MAX_SCAN_COINS);
   }, [coins]);
@@ -323,8 +315,7 @@ export default function App() {
 
       setSelectedData(result);
 
-      const selected =
-        candlesByTimeframe?.[selectedTimeframe];
+      const selected = candlesByTimeframe?.[selectedTimeframe];
 
       setSelectedCandles(
         Array.isArray(selected) ? selected : []
@@ -425,10 +416,7 @@ export default function App() {
         }
       }
 
-      await Promise.all([
-        worker(),
-        worker(),
-      ]);
+      await Promise.all([worker(), worker()]);
 
       results.sort((a, b) =>
         (b.result?.score || 0) - (a.result?.score || 0)
@@ -551,15 +539,8 @@ export default function App() {
           </View>
 
           <View style={styles.statsRow}>
-            <Stat
-              title="Market Coins"
-              value={formatNumber(coins.length)}
-            />
-            <Stat
-              title="Scanner Limit"
-              value="10"
-              color={COLORS.yellow}
-            />
+            <Stat title="Market Coins" value={formatNumber(coins.length)} />
+            <Stat title="Scanner Limit" value="10" color={COLORS.yellow} />
             <Stat title="Timeframes" value="5" />
           </View>
 
@@ -713,40 +694,55 @@ export default function App() {
           )}
         </Card>
 
+        {/* COMPLETE COIN LIST - NOT LIMITED TO 10 */}
         <Card>
-          <SectionTitle title="SELECT COIN" />
+          <SectionTitle
+            title="ALL COINS"
+            right={`${coins.length} COINS`}
+          />
 
-          {scannerCoins.map(coin => (
-            <TouchableOpacity
-              key={coin.symbol}
-              style={[
-                styles.coinRow,
-                selectedCoin?.symbol === coin.symbol &&
-                  styles.selectedCoin,
-              ]}
-              onPress={() => loadSelectedCoin(coin)}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={styles.coinName}>{coin.name}</Text>
-                <Text style={styles.muted}>
-                  {coin.symbol} · {coin.category}
-                </Text>
-              </View>
+          {loading ? (
+            <ActivityIndicator
+              color={COLORS.green}
+              style={{ marginVertical: 15 }}
+            />
+          ) : coins.length === 0 ? (
+            <Text style={styles.emptyText}>
+              No coins available. Pull down to refresh.
+            </Text>
+          ) : (
+            coins.map(coin => (
+              <TouchableOpacity
+                key={coin.symbol}
+                style={[
+                  styles.coinRow,
+                  selectedCoin?.symbol === coin.symbol &&
+                    styles.selectedCoin,
+                ]}
+                onPress={() => loadSelectedCoin(coin)}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.coinName}>{coin.name}</Text>
+                  <Text style={styles.muted}>
+                    {coin.symbol} · {coin.category || 'ALTCOIN'}
+                  </Text>
+                </View>
 
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text style={styles.coinPrice}>
-                  {formatPrice(coin.price)}
-                </Text>
-                <Text style={{
-                  color: coin.change >= 0
-                    ? COLORS.green
-                    : COLORS.red,
-                }}>
-                  {Number(coin.change || 0).toFixed(2)}%
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))}
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.coinPrice}>
+                    {formatPrice(coin.price)}
+                  </Text>
+                  <Text style={{
+                    color: Number(coin.change || 0) >= 0
+                      ? COLORS.green
+                      : COLORS.red,
+                  }}>
+                    {Number(coin.change || 0).toFixed(2)}%
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
         </Card>
 
         <Card>
@@ -794,13 +790,10 @@ export default function App() {
                     onPress={() => changeTimeframe(tf)}
                     style={[
                       styles.timeframeButton,
-                      timeframe === tf &&
-                        styles.activeTimeframe,
+                      timeframe === tf && styles.activeTimeframe,
                     ]}
                   >
-                    <Text style={styles.timeframeText}>
-                      {tf}
-                    </Text>
+                    <Text style={styles.timeframeText}>{tf}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
@@ -852,8 +845,7 @@ export default function App() {
               <SectionTitle title="TIMEFRAME CONFIRMATION" />
 
               {TIMEFRAMES.map(tf => {
-                const trend =
-                  selectedData?.trends?.[tf] || 'WAIT';
+                const trend = selectedData?.trends?.[tf] || 'WAIT';
 
                 const color =
                   trend === 'BULLISH' ? COLORS.green :
@@ -861,15 +853,9 @@ export default function App() {
                   COLORS.yellow;
 
                 return (
-                  <View
-                    key={tf}
-                    style={styles.trendRow}
-                  >
+                  <View key={tf} style={styles.trendRow}>
                     <Text style={styles.coinName}>{tf}</Text>
-                    <Text style={{
-                      color,
-                      fontWeight: 'bold',
-                    }}>
+                    <Text style={{ color, fontWeight: 'bold' }}>
                       {trend}
                     </Text>
                   </View>
@@ -902,12 +888,8 @@ export default function App() {
                 style={styles.historyRow}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.coinName}>
-                    {item.name}
-                  </Text>
-                  <Text style={styles.muted}>
-                    {item.time}
-                  </Text>
+                  <Text style={styles.coinName}>{item.name}</Text>
+                  <Text style={styles.muted}>{item.time}</Text>
                 </View>
 
                 <View style={{ alignItems: 'flex-end' }}>
@@ -936,7 +918,6 @@ export default function App() {
         </Text>
       </ScrollView>
 
-      {/* NEW WALLET COMPONENT */}
       <Modal
         visible={walletOpen}
         animationType="slide"
@@ -971,7 +952,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
-
   header: {
     padding: 18,
     paddingTop: 22,
@@ -979,20 +959,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-
   logo: {
     color: COLORS.green,
     fontSize: 23,
     fontWeight: '900',
     letterSpacing: 1,
   },
-
   subtitle: {
     color: COLORS.muted,
     fontSize: 11,
     marginTop: 4,
   },
-
   walletButton: {
     backgroundColor: COLORS.card2,
     borderWidth: 1,
@@ -1001,12 +978,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderRadius: 9,
   },
-
   walletButtonText: {
     color: COLORS.green,
     fontWeight: 'bold',
   },
-
   card: {
     backgroundColor: COLORS.card,
     marginHorizontal: 13,
@@ -1016,69 +991,58 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 12,
   },
-
   sectionTitle: {
     color: COLORS.text,
     fontSize: 15,
     fontWeight: 'bold',
   },
-
   cardHeading: {
     color: COLORS.text,
     fontWeight: 'bold',
     fontSize: 15,
   },
-
   muted: {
     color: COLORS.muted,
     fontSize: 12,
     marginTop: 4,
   },
-
   statsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: 16,
     marginBottom: 8,
   },
-
   stat: {
     flex: 1,
     paddingRight: 5,
   },
-
   statValue: {
     fontSize: 15,
     fontWeight: 'bold',
     marginTop: 5,
   },
-
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-
   button: {
     padding: 14,
     borderRadius: 9,
     alignItems: 'center',
     marginTop: 15,
   },
-
   buttonText: {
     color: '#07110D',
     fontSize: 14,
     fontWeight: '900',
   },
-
   progressBackground: {
     height: 8,
     backgroundColor: COLORS.border,
@@ -1086,18 +1050,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginTop: 16,
   },
-
   progressFill: {
     height: 8,
     backgroundColor: COLORS.green,
   },
-
   progressText: {
     color: COLORS.muted,
     fontSize: 11,
     marginTop: 6,
   },
-
   coinRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1106,43 +1067,36 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-
   coinName: {
     color: COLORS.text,
     fontSize: 14,
     fontWeight: 'bold',
   },
-
   coinPrice: {
     color: COLORS.text,
     fontWeight: 'bold',
     fontSize: 13,
   },
-
   selectedCoin: {
     backgroundColor: COLORS.card2,
     paddingHorizontal: 8,
     borderRadius: 7,
   },
-
   emptyText: {
     color: COLORS.muted,
     fontSize: 13,
     paddingVertical: 12,
   },
-
   warningText: {
     color: COLORS.yellow,
     fontSize: 12,
     marginTop: 12,
   },
-
   errorText: {
     color: COLORS.red,
     fontSize: 12,
     marginTop: 10,
   },
-
   alertRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1150,57 +1104,48 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-
   score: {
     color: COLORS.green,
     fontWeight: 'bold',
     fontSize: 16,
   },
-
   selectedName: {
     color: COLORS.text,
     fontSize: 19,
     fontWeight: 'bold',
     marginTop: 8,
   },
-
   bigPrice: {
     color: COLORS.green,
     fontSize: 25,
     fontWeight: 'bold',
     marginTop: 8,
   },
-
   signalText: {
     fontSize: 16,
     fontWeight: '900',
     marginTop: 8,
   },
-
   timeframes: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginTop: 10,
     marginBottom: 15,
   },
-
   timeframeButton: {
     backgroundColor: COLORS.card2,
     paddingVertical: 9,
     paddingHorizontal: 10,
     borderRadius: 7,
   },
-
   activeTimeframe: {
     backgroundColor: COLORS.green,
   },
-
   timeframeText: {
     color: COLORS.text,
     fontSize: 11,
     fontWeight: 'bold',
   },
-
   chart: {
     height: 145,
     backgroundColor: COLORS.background,
@@ -1211,7 +1156,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     overflow: 'hidden',
   },
-
   chartColumn: {
     flex: 1,
     height: 125,
@@ -1219,13 +1163,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginHorizontal: 1,
   },
-
   chartBar: {
     width: '65%',
     minHeight: 3,
     borderRadius: 2,
   },
-
   chartEmpty: {
     height: 130,
     alignItems: 'center',
@@ -1233,7 +1175,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
     borderRadius: 8,
   },
-
   trendRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1241,7 +1182,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-
   historyRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1249,14 +1189,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: COLORS.border,
   },
-
   footer: {
     color: COLORS.green,
     textAlign: 'center',
     fontWeight: 'bold',
     marginTop: 10,
   },
-
   footerNote: {
     color: COLORS.muted,
     fontSize: 10,
