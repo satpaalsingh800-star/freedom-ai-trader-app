@@ -1,7 +1,7 @@
 
 const BINANCE_ENDPOINTS = [
   'https://data-api.binance.vision',
-  'https://api.binance.com'
+  'https://api.binance.com',
 ];
 
 const MEME_SYMBOLS = new Set([
@@ -14,24 +14,29 @@ const MEME_SYMBOLS = new Set([
   'DEGEN', 'SPX', 'GIGA', 'FWOG', 'MICHI', 'HIPPO',
   'PONKE', 'SLERF', 'PORK', 'KISHU', 'AKITA', 'HOGE',
   'CHEEMS', 'CATE', 'JELLYJELLY', 'CHILLGUY',
-  'USELESS', 'BAN', 'TROLL', 'WHY', 'CATDOG', 'MOTHER'
+  'USELESS', 'BAN', 'TROLL', 'WHY', 'CATDOG', 'MOTHER',
 ]);
 
 const PRIORITY_SYMBOLS = new Set([
-  'BITWAY', 'PROM', 'PROMO', 'MARS'
+  'BITWAY',
+  'PROM',
+  'PROMO',
+  'MARS',
 ]);
 
+// Stablecoins ko coin list se exclude karte hain.
+// BTC ko exclude nahi kiya gaya hai.
 const EXCLUDED_BASES = new Set([
-  'BTC', 'USDC', 'BUSD', 'TUSD', 'FDUSD',
-  'USDP', 'DAI', 'USDE', 'USDS', 'USTC',
-  'EUR', 'USDT'
+  'USDC', 'BUSD', 'TUSD', 'FDUSD',
+  'USDP', 'DAI', 'USDE', 'USDS',
+  'USTC', 'EUR', 'USDT',
 ]);
 
 const MEME_KEYWORDS = [
   'DOGE', 'SHIB', 'PEPE', 'BONK', 'FLOKI',
   'MEME', 'WOJAK', 'PONKE', 'MOODENG',
   'FROG', 'TURBO', 'NEIRO', 'FART',
-  'PENGU', 'CHILLGUY'
+  'PENGU', 'CHILLGUY',
 ];
 
 async function fetchJson(url) {
@@ -44,15 +49,22 @@ async function fetchJson(url) {
   return response.json();
 }
 
-function isLeveraged(symbol) {
-  return /(UP|DOWN|BULL|BEAR)USDT$/.test(symbol);
+function isLeveraged(baseAsset) {
+  return /(UP|DOWN|BULL|BEAR)$/.test(
+    String(baseAsset).toUpperCase()
+  );
 }
 
-function getCategory(symbol) {
-  const base = symbol.replace(/USDT$/, '').toUpperCase();
+function getCategoryFromBase(baseAsset) {
+  const base = String(baseAsset).toUpperCase();
 
-  if (PRIORITY_SYMBOLS.has(base)) return 'PRIORITY';
-  if (MEME_SYMBOLS.has(base)) return 'MEME';
+  if (PRIORITY_SYMBOLS.has(base)) {
+    return 'PRIORITY';
+  }
+
+  if (MEME_SYMBOLS.has(base)) {
+    return 'MEME';
+  }
 
   if (MEME_KEYWORDS.some(word => base.includes(word))) {
     return 'MEME';
@@ -61,62 +73,91 @@ function getCategory(symbol) {
   return 'ALTCOIN';
 }
 
+function sortByVolume(list) {
+  return [...list].sort(
+    (a, b) => (b.volume || 0) - (a.volume || 0)
+  );
+}
+
 async function fetchFromBinance(baseUrl) {
   const [info, tickers] = await Promise.all([
     fetchJson(`${baseUrl}/api/v3/exchangeInfo`),
-    fetchJson(`${baseUrl}/api/v3/ticker/24hr`)
+    fetchJson(`${baseUrl}/api/v3/ticker/24hr`),
   ]);
 
-  if (!Array.isArray(info.symbols) || !Array.isArray(tickers)) {
+  if (
+    !Array.isArray(info.symbols) ||
+    !Array.isArray(tickers)
+  ) {
     throw new Error('Invalid Binance market response');
   }
 
-  const allowed = new Set(
-    info.symbols
-      .filter(item =>
-        item.status === 'TRADING' &&
-        item.quoteAsset === 'USDT' &&
-        item.isSpotTradingAllowed === true
-      )
-      .map(item => item.symbol)
-  );
+  // Sirf actual Binance Spot USDT trading pairs.
+  const allowedPairs = new Map();
 
-  const coins = tickers
-    .filter(t => allowed.has(t.symbol))
-    .filter(t => !isLeveraged(t.symbol))
-    .filter(t => {
-      const base = t.symbol.replace(/USDT$/, '');
-      return !EXCLUDED_BASES.has(base);
-    })
-    .map(t => {
-      const symbol = t.symbol;
+  info.symbols.forEach(item => {
+    if (
+      item.status === 'TRADING' &&
+      item.quoteAsset === 'USDT' &&
+      item.isSpotTradingAllowed !== false
+    ) {
+      const base = String(item.baseAsset || '').toUpperCase();
 
-      return {
-        symbol,
-        name: symbol.replace(/USDT$/, ''),
-        price: Number(t.lastPrice),
-        change: Number(t.priceChangePercent),
-        volume: Number(t.quoteVolume),
-        high: Number(t.highPrice),
-        low: Number(t.lowPrice),
-        open: Number(t.openPrice),
-        category: getCategory(symbol),
-        source: 'BINANCE SPOT'
-      };
-    })
-    .filter(c =>
-      Number.isFinite(c.price) &&
-      c.price > 0 &&
-      Number.isFinite(c.volume) &&
-      c.volume > 0 &&
-      Number.isFinite(c.change)
-    );
+      if (
+        !base ||
+        EXCLUDED_BASES.has(base) ||
+        isLeveraged(base)
+      ) {
+        return;
+      }
+
+      allowedPairs.set(item.symbol, {
+        base,
+        name: item.baseAsset,
+      });
+    }
+  });
+
+  const coins = [];
+
+  for (const ticker of tickers) {
+    const pair = allowedPairs.get(ticker.symbol);
+
+    if (!pair) continue;
+
+    const price = Number(ticker.lastPrice);
+    const change = Number(ticker.priceChangePercent);
+    const volume = Number(ticker.quoteVolume);
+    const high = Number(ticker.highPrice);
+    const low = Number(ticker.lowPrice);
+    const open = Number(ticker.openPrice);
+
+    // Invalid price wale pairs ko hi reject karna hai.
+    // Zero volume ki wajah se valid coin remove nahi hoga.
+    if (!Number.isFinite(price) || price <= 0) {
+      continue;
+    }
+
+    coins.push({
+      symbol: ticker.symbol,
+      name: pair.name,
+      price,
+      change: Number.isFinite(change) ? change : 0,
+      volume: Number.isFinite(volume) ? volume : 0,
+      high: Number.isFinite(high) ? high : 0,
+      low: Number.isFinite(low) ? low : 0,
+      open: Number.isFinite(open) ? open : 0,
+      category: getCategoryFromBase(pair.base),
+      source: 'BINANCE SPOT',
+    });
+  }
 
   if (!coins.length) {
     throw new Error('No eligible Spot coins found');
   }
 
-  return coins;
+  // Complete list ko volume ke order mein rakho.
+  return sortByVolume(coins);
 }
 
 export async function getMarketData() {
@@ -124,60 +165,97 @@ export async function getMarketData() {
 
   for (const endpoint of BINANCE_ENDPOINTS) {
     try {
-      return await fetchFromBinance(endpoint);
+      const coins = await fetchFromBinance(endpoint);
+
+      return coins;
     } catch (error) {
       lastError = error;
     }
   }
 
   throw new Error(
-    `Market data unavailable: ${lastError?.message || 'Network error'}`
+    `Market data unavailable: ${
+      lastError?.message || 'Network error'
+    }`
   );
 }
 
 export function getMemeCoins(coins) {
-  return Array.isArray(coins)
-    ? coins.filter(c => c.category === 'MEME')
-    : [];
+  if (!Array.isArray(coins)) return [];
+
+  return coins.filter(
+    coin => coin.category === 'MEME'
+  );
 }
 
 export function getAltcoins(coins) {
-  return Array.isArray(coins)
-    ? coins.filter(c => c.category === 'ALTCOIN')
-    : [];
+  if (!Array.isArray(coins)) return [];
+
+  return coins.filter(
+    coin => coin.category === 'ALTCOIN'
+  );
 }
 
 export function getPriorityCoins(coins) {
-  return Array.isArray(coins)
-    ? coins.filter(c => c.category === 'PRIORITY')
-    : [];
+  if (!Array.isArray(coins)) return [];
+
+  return coins.filter(
+    coin => coin.category === 'PRIORITY'
+  );
 }
 
+// Scanner ke liye balanced selection.
+// Full coin list par iska koi effect nahi padega.
 export function getScannerCandidates(coins) {
   if (!Array.isArray(coins)) return [];
 
-  const priority = coins.filter(c => c.category === 'PRIORITY');
-  const memes = coins.filter(c => c.category === 'MEME');
-  const altcoins = coins.filter(c => c.category === 'ALTCOIN');
+  const priority = sortByVolume(
+    coins.filter(c => c.category === 'PRIORITY')
+  );
 
-  const sortVolume = list =>
-    [...list].sort((a, b) => b.volume - a.volume);
+  const memes = sortByVolume(
+    coins.filter(c => c.category === 'MEME')
+  );
 
-  const combined = [
-    ...sortVolume(priority),
-    ...sortVolume(memes),
-    ...sortVolume(altcoins)
-  ];
+  const altcoins = sortByVolume(
+    coins.filter(c => c.category === 'ALTCOIN')
+  );
 
-  const unique = [];
+  const groups = [priority, memes, altcoins];
+
+  const positions = [0, 0, 0];
+  const selected = [];
   const seen = new Set();
 
-  for (const coin of combined) {
-    if (!seen.has(coin.symbol)) {
-      seen.add(coin.symbol);
-      unique.push(coin);
+  while (selected.length < 10) {
+    let added = false;
+
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i];
+
+      while (positions[i] < group.length) {
+        const coin = group[positions[i]];
+        positions[i] += 1;
+
+        if (seen.has(coin.symbol)) {
+          continue;
+        }
+
+        seen.add(coin.symbol);
+        selected.push(coin);
+        added = true;
+        break;
+      }
+
+      if (selected.length >= 10) {
+        break;
+      }
+    }
+
+    if (!added) {
+      break;
     }
   }
 
-  return unique.slice(0, 10);
+  return selected;
 }
