@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "Freedom AI Trader",
+    "slug": "freedom-ai-trader",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets/freedom-icon.png",
+    "android": {
+      "package": "com.freedomaitrader.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/freedom-icon.png",
+        "backgroundColor": "#000000"
+      }
+    }
+  }
+}

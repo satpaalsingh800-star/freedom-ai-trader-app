@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.expo/
+.expo-shared/
+android/
+ios/
+*.jks
+*.keystore
+.env
+.env.*
