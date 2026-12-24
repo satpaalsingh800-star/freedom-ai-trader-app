@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Modal,
   RefreshControl,
   ScrollView,
@@ -14,6 +15,7 @@ import {
 
 import NewListings from './src/NewListings';
 import Wallet from './src/wallet/Wallet';
+import { runWalletCryptoTest } from './src/wallet/testWalletCrypto';
 
 import {
   getMarketData,
@@ -480,6 +482,19 @@ export default function App() {
       loadSelectedCoin(selectedCoin);
     }
   }, [selectedCoin?.symbol]);
+
+  useEffect(() => {
+    runWalletCryptoTest()
+      .then(result => {
+        Alert.alert(
+          'Freedom Wallet Crypto Test',
+          JSON.stringify(result, null, 2)
+        );
+      })
+      .catch(error => {
+        Alert.alert('Crypto Test Failed', error?.message || 'Unknown error');
+      });
+  }, []);
 
   const selectedSignal = getDisplaySignal(selectedData);
 
