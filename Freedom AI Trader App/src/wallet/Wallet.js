@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import {
   View,
@@ -14,9 +14,52 @@ import {
 } from 'react-native';
 
 import { WALLET_NETWORKS } from './walletConfig';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import * as DocumentPicker from 'expo-document-picker';
 import QRScanner from './QRScanner';
+import {
+  hasWallet,
+  getWalletAddress,
+  createWallet,
+  unlockWallet,
+  exportEncryptedWalletBackup,
+  importWalletBackup,
+} from './walletCore';
 
 export default function Wallet() {
+  const [walletExists, setWalletExists] = useState(false);
+  const [walletAddress, setWalletAddress] = useState('');
+  const [walletSigner, setWalletSigner] = useState(null);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+
+    (async () => {
+      try {
+        const exists = await hasWallet();
+        const address = exists ? await getWalletAddress() : '';
+
+        if (mounted) {
+          setWalletExists(exists);
+          setWalletAddress(address || '');
+        }
+      } catch (error) {
+        if (mounted) {
+          Alert.alert('Wallet Error', error?.message || 'Wallet data could not be loaded.');
+        }
+      }
+    })();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const networks = Object.values(WALLET_NETWORKS || {});
 
   const [network, setNetwork] = useState(
@@ -50,6 +93,113 @@ export default function Wallet() {
     return false;
   };
 
+  const handleCreateWallet = async () => {
+    if (selectedNetwork?.id !== 'BNB') {
+      Alert.alert('BNB Wallet', 'Abhi sirf BNB wallet creation available hai.');
+      return;
+    }
+
+    if (password.length < 12) {
+      Alert.alert('Weak Password', 'Password kam se kam 12 characters ka hona chahiye.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      Alert.alert('Password Mismatch', 'Dono passwords match nahi karte.');
+      return;
+    }
+
+    setWalletBusy(true);
+    try {
+      const created = await createWallet(password);
+      const signer = await unlockWallet(password);
+
+      setWalletAddress(created.address);
+      setWalletExists(true);
+      setWalletSigner(signer);
+      setPassword('');
+      setConfirmPassword('');
+
+      Alert.alert('Wallet Created', 'Aapka BNB wallet create aur unlock ho gaya. Encrypted backup zaroor save karein.');
+    } catch (error) {
+      Alert.alert('Wallet Creation Failed', error?.message || 'Wallet create nahi ho saka.');
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const handleImportWalletBackup = async () => {
+    if (selectedNetwork?.id !== 'BNB') {
+      Alert.alert('BNB Wallet', 'Backup restore abhi sirf BNB ke liye hai.');
+      return;
+    }
+
+    if (walletExists) {
+      Alert.alert('Wallet Already Exists', 'Pehle existing wallet ka backup rakhein. Restore usse overwrite nahi karega.');
+      return;
+    }
+
+    if (password.length < 12) {
+      Alert.alert('Password Required', 'Backup ka password kam se kam 12 characters ka hona chahiye.');
+      return;
+    }
+
+    setWalletBusy(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: 'application/json',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      const backupFile = new File(result.assets[0].uri);
+      const backupText = await backupFile.text();
+
+      const restored = await importWalletBackup(backupText, password);
+      const signer = await unlockWallet(password);
+
+      setWalletAddress(restored.address);
+      setWalletExists(true);
+      setWalletSigner(signer);
+      setPassword('');
+      setConfirmPassword('');
+
+      Alert.alert('Wallet Restored', 'Encrypted BNB backup verify aur restore ho gaya.');
+    } catch (error) {
+      Alert.alert('Restore Failed', error?.message || 'Backup restore nahi ho saka.');
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const handleUnlockWallet = async () => {
+    if (selectedNetwork?.id !== 'BNB') {
+      Alert.alert('BNB Wallet', 'Abhi sirf BNB wallet unlock available hai.');
+      return;
+    }
+
+    setWalletBusy(true);
+    try {
+      const signer = await unlockWallet(password);
+      setWalletSigner(signer);
+      setPassword('');
+      Alert.alert('Wallet Unlocked', 'Wallet successfully unlock ho gaya.');
+    } catch (error) {
+      Alert.alert('Unlock Failed', error?.message || 'Password ya wallet data check karein.');
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const handleLockWallet = () => {
+    setWalletSigner(null);
+    setPassword('');
+    setConfirmPassword('');
+    Alert.alert('Wallet Locked', 'Wallet lock kar diya gaya.');
+  };
+
   const handleQRScan = (result) => {
     const scannedValue =
       typeof result === 'string'
@@ -65,11 +215,68 @@ export default function Wallet() {
     }
   };
 
+  const handleBluetoothTransfer = async () => {
+    if (!walletSigner || !walletAddress) {
+      Alert.alert('Wallet Locked', 'Pehle BNB wallet unlock karein.');
+      return;
+    }
+
+    setBackupBusy(true);
+
+    try {
+      const backupText = await exportEncryptedWalletBackup();
+      const backupData = JSON.parse(backupText);
+
+      if (
+        backupData?.format !== 'FREEDOM_BNB_ENCRYPTED_BACKUP' ||
+        backupData?.version !== 1 ||
+        !backupData?.backup?.ciphertext
+      ) {
+        throw new Error('Encrypted wallet backup validation failed.');
+      }
+
+      const backupFile = new File(
+        Paths.cache,
+        `freedom-bnb-wallet-backup-${Date.now()}.json`
+      );
+
+      backupFile.write(backupText);
+
+      if (!backupFile.exists || backupFile.size <= 0) {
+        throw new Error('Backup file create nahi ho payi.');
+      }
+
+      const available = await Sharing.isAvailableAsync();
+
+      if (!available) {
+        throw new Error('Android file sharing available nahi hai.');
+      }
+
+      await Sharing.shareAsync(backupFile.uri, {
+        mimeType: 'application/json',
+        dialogTitle: 'Share Encrypted Freedom Wallet Backup',
+      });
+    } catch (error) {
+      Alert.alert(
+        'Bluetooth Transfer Failed',
+        error?.message || 'Encrypted backup share nahi ho saka.'
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
   const handleShare = async () => {
-    Alert.alert(
-      'Wallet Not Created',
-      'Receive address tabhi available hoga jab real wallet creation implement hoga.'
-    );
+    if (!walletSigner || !walletAddress) {
+      Alert.alert('Wallet Locked', 'Address share karne se pehle BNB wallet unlock karein.');
+      return;
+    }
+
+    try {
+      await Share.share({ message: walletAddress });
+    } catch (error) {
+      Alert.alert('Share Failed', error?.message || 'Address share nahi ho saka.');
+    }
   };
 
   const handleReview = () => {
@@ -136,6 +343,91 @@ export default function Wallet() {
           </Text>
         </View>
 
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>BNB WALLET SECURITY</Text>
+
+          {selectedNetwork?.id !== 'BNB' ? (
+            <Text style={styles.warning}>
+              Abhi real wallet sirf BNB Smart Chain ke liye available hai.
+              Solana aur TRON support pending hai.
+            </Text>
+          ) : walletSigner ? (
+            <>
+              <Text style={styles.label}>Wallet Status</Text>
+              <Text style={styles.value}>BNB wallet unlocked</Text>
+              <TouchableOpacity
+                style={styles.scanButton}
+                onPress={handleLockWallet}
+              >
+                <Text style={styles.buttonText}>LOCK WALLET</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <>
+              <Text style={styles.label}>
+                {walletExists ? 'Unlock Your Wallet' : 'Create Your Wallet'}
+              </Text>
+
+              <TextInput
+                style={styles.input}
+                placeholder="Password (minimum 12 characters)"
+                placeholderTextColor="#888"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+
+              {!walletExists && (
+                <TextInput
+                  style={styles.input}
+                  placeholder="Confirm password"
+                  placeholderTextColor="#888"
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              )}
+
+              <TouchableOpacity
+                style={styles.primaryButton}
+                disabled={walletBusy}
+                onPress={walletExists ? handleUnlockWallet : handleCreateWallet}
+              >
+                <Text style={styles.buttonText}>
+                  {walletBusy
+                    ? 'PLEASE WAIT...'
+                    : walletExists
+                      ? 'UNLOCK WALLET'
+                      : 'CREATE BNB WALLET'}
+                </Text>
+              </TouchableOpacity>
+
+              {!walletExists && (
+                <TouchableOpacity
+                  style={styles.scanButton}
+                  disabled={walletBusy}
+                  onPress={handleImportWalletBackup}
+                >
+                  <Text style={styles.buttonText}>
+                    {walletBusy ? 'PLEASE WAIT...' : 'IMPORT / RESTORE BACKUP'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+
+              <Text style={styles.warning}>
+                Password minimum 12 characters hona chahiye.
+                Password aur encrypted backup dono sambhal kar rakhein.
+                Password bhoolne par backup aur password ke bina wallet
+                recover nahi ho sakta.
+              </Text>
+            </>
+          )}
+        </View>
+
         <Text style={styles.sectionTitle}>SELECT NETWORK</Text>
 
         <View style={styles.networkContainer}>
@@ -147,7 +439,7 @@ export default function Wallet() {
                 selectedNetwork.id === item.id &&
                   styles.networkActive,
               ]}
-              onPress={() => setNetwork(item)}
+              onPress={() => { setWalletSigner(null); setPassword(''); setConfirmPassword(''); setNetwork(item); }}
             >
               <Text style={styles.networkName}>
                 {item.name}
@@ -194,19 +486,41 @@ export default function Wallet() {
               {selectedNetwork.name}
             </Text>
 
-            <Text style={styles.warning}>
-              Real receiving address is not available yet.
-              Create/import wallet functionality is pending.
-            </Text>
+            {selectedNetwork.id === 'BNB' && walletSigner ? (
+              <Text selectable style={styles.value}>
+                {walletAddress}
+              </Text>
+            ) : (
+              <Text style={styles.warning}>
+                {selectedNetwork.id === 'BNB'
+                  ? 'BNB address dekhne ke liye wallet create ya unlock karein.'
+                  : 'Is network ka real wallet support abhi pending hai.'}
+              </Text>
+            )}
 
             <TouchableOpacity
               style={styles.primaryButton}
+              disabled={!walletSigner || selectedNetwork.id !== 'BNB'}
               onPress={handleShare}
             >
+              <Text style={styles.buttonText}>SHARE ADDRESS</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.scanButton}
+              disabled={!walletSigner || backupBusy || selectedNetwork.id !== 'BNB'}
+              onPress={handleBluetoothTransfer}
+            >
               <Text style={styles.buttonText}>
-                SHARE ADDRESS
+                {backupBusy ? 'PREPARING BACKUP...' : 'BLUETOOTH TRANSFER'}
               </Text>
             </TouchableOpacity>
+
+            <Text style={styles.warning}>
+              Transfer sirf password-encrypted wallet backup ka hoga.
+              Restore karne ke liye wahi backup file aur uska password
+              dono zaroori hain.
+            </Text>
           </View>
         ) : (
           <View style={styles.card}>
