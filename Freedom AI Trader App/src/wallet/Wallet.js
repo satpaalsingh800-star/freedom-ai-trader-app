@@ -1,5 +1,6 @@
 
 import React, { useEffect, useState } from 'react';
+import { JsonRpcProvider, formatEther } from 'ethers';
 
 import {
   View,
@@ -35,6 +36,10 @@ export default function Wallet() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [walletBusy, setWalletBusy] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
+  const [bnbBalance, setBnbBalance] = useState(null);
+  const [bnbBalanceLoading, setBnbBalanceLoading] = useState(false);
+  const [bnbBalanceError, setBnbBalanceError] = useState('');
+  const [balanceRefreshKey, setBalanceRefreshKey] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -72,6 +77,46 @@ export default function Wallet() {
   const [scannerOpen, setScannerOpen] = useState(false);
 
   const selectedNetwork = network || networks[0];
+
+  useEffect(() => {
+    let active = true;
+
+    if (selectedNetwork?.id !== 'BNB' || !walletAddress) {
+      setBnbBalance(null);
+      setBnbBalanceError('');
+      setBnbBalanceLoading(false);
+      return () => { active = false; };
+    }
+
+    setBnbBalanceLoading(true);
+    setBnbBalanceError('');
+
+    const provider = new JsonRpcProvider(
+      'https://bsc-dataseed.binance.org',
+      56
+    );
+
+    provider.getBalance(walletAddress)
+      .then((wei) => {
+        if (active) {
+          setBnbBalance(Number(formatEther(wei)).toFixed(6));
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setBnbBalance(null);
+          setBnbBalanceError(error?.message || 'BNB balance fetch failed.');
+        }
+      })
+      .finally(() => {
+        if (active) setBnbBalanceLoading(false);
+      });
+
+    return () => {
+      active = false;
+      provider.destroy();
+    };
+  }, [walletAddress, selectedNetwork?.id, balanceRefreshKey]);
 
   const getAddressValid = (address) => {
     const value = address.trim();
@@ -336,11 +381,34 @@ export default function Wallet() {
         </Text>
 
         <View style={styles.balanceCard}>
-          <Text style={styles.smallText}>TOTAL WALLET BALANCE</Text>
-          <Text style={styles.balance}>Not Available</Text>
-          <Text style={styles.warning}>
-            Real wallet balance integration pending
+          <Text style={styles.smallText}>BNB SMART CHAIN BALANCE</Text>
+          <Text style={styles.balance}>
+            {selectedNetwork?.id !== 'BNB'
+              ? 'BNB only'
+              : bnbBalanceLoading
+                ? 'Loading...'
+                : bnbBalance !== null
+                  ? bnbBalance + ' BNB'
+                  : bnbBalanceError
+                    ? 'Unable to fetch'
+                    : '—'}
           </Text>
+          <Text style={styles.warning}>
+            {selectedNetwork?.id !== 'BNB'
+              ? 'Live balance currently available for BNB only.'
+              : bnbBalanceError
+                ? 'Network/RPC error. Balance could not be verified.'
+                : 'Live BNB Smart Chain balance'}
+          </Text>
+          <TouchableOpacity
+            style={styles.scanButton}
+            disabled={!walletAddress || selectedNetwork?.id !== 'BNB' || bnbBalanceLoading}
+            onPress={() => setBalanceRefreshKey((value) => value + 1)}
+          >
+            <Text style={styles.buttonText}>
+              {bnbBalanceLoading ? 'FETCHING...' : 'REFRESH BNB BALANCE'}
+            </Text>
+          </TouchableOpacity>
         </View>
 
         <View style={styles.card}>
@@ -579,8 +647,19 @@ export default function Wallet() {
               </Text>
             </TouchableOpacity>
 
+            <TouchableOpacity
+              style={styles.scanButton}
+              disabled={!walletSigner || backupBusy || selectedNetwork.id !== 'BNB'}
+              onPress={handleBluetoothTransfer}
+            >
+              <Text style={styles.buttonText}>
+                {backupBusy ? 'PREPARING BACKUP...' : 'BLUETOOTH BACKUP TRANSFER'}
+              </Text>
+            </TouchableOpacity>
+
             <Text style={styles.warning}>
-              Demo only. No real transaction will be sent.
+              This shares only your password-encrypted wallet backup.
+              It does not send coins. Actual blockchain sending is not enabled yet.
             </Text>
           </View>
         )}
